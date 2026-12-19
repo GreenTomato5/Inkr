@@ -1,0 +1,56 @@
+# GitHub Actions: inkr for Windows, macOS and Linux (PyInstaller cannot cross-build).
+# Runs from the Actions tab (Run workflow) or on a tag v*. The repository holds only code (the .gitignore is an allow-list).
+# Each OS builds the one-folder app, runs the tests and a smoke test of the built app, and uploads one archive.
+# The builds are unsigned: Windows SmartScreen asks "More info > Run anyway"; macOS needs right-click > Open (or a $99/yr notarisation).
+name: build-app
+on:
+  workflow_dispatch: {}
+  push:
+    tags: ['v*']
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-14, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Python packages
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r app/requirements.txt
+      - name: Linux GUI (Qt WebEngine)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libegl1 libnss3 libxcomposite1 libxdamage1 libxrandr2 libxtst6 libasound2
+          pip install PyQt6 PyQt6-WebEngine qtpy
+      - name: Tests (server, labels, data library)
+        run: |
+          python test_server.py
+          python test_labels.py
+          python test_library.py
+      - name: Build
+        run: pyinstaller --noconfirm --clean --distpath dist --workpath build app/inkr.spec
+      - name: Smoke test of the built app (import, child viewer, tiles; Linux offscreen Qt window)
+        shell: bash
+        run: |
+          EXE=dist/inkr/inkr; [ "$RUNNER_OS" = Windows ] && EXE=dist/inkr/inkr.exe; [ "$RUNNER_OS" = macOS ] && EXE="dist/inkr.app/Contents/MacOS/inkr"
+          python app/smoke_test.py --home "$RUNNER_TEMP/inkr_home" --exe "$EXE" --synthetic
+      - name: Archive
+        shell: bash
+        run: |
+          cd dist
+          if [ "$RUNNER_OS" = macOS ]; then ditto -c -k --keepParent "inkr.app" inkr-macos.zip
+          elif [ "$RUNNER_OS" = Windows ]; then 7z a inkr-windows.zip inkr
+          else tar -czf inkr-linux-x86_64.tar.gz inkr; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inkr-${{ runner.os }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz

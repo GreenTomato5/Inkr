@@ -1,0 +1,1561 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>inkr</title>
+<script type="importmap">{"imports": {"three": "/static/three/three.module.js", "three/addons/": "/static/three/addons/"}}</script>
+<style>
+  :root { --bg: #121315; --bar: #1c1e21; --line: #2c2f34; --fg: #d6d8dc; --dim: #8b9098; --acc: #4aa3ff; --char: #35e08a; --noink: #ff5fd2; --mask: #ff3030; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 12px/1.3 system-ui, -apple-system, "Segoe UI", sans-serif; overflow: hidden; }
+  #bar { position: fixed; left: 0; right: 0; top: 0; height: 34px; display: flex; align-items: center; gap: 6px; padding: 0 8px; background: var(--bar); border-bottom: 1px solid var(--line); user-select: none; }
+  #bar .grp { display: flex; align-items: center; gap: 2px; padding-right: 8px; margin-right: 2px; border-right: 1px solid var(--line); }
+  button.t { background: transparent; color: var(--fg); border: 1px solid transparent; border-radius: 4px; height: 24px; min-width: 26px; padding: 0 7px; cursor: pointer; font: inherit; white-space: nowrap; }
+  button.t:hover { border-color: var(--line); }
+  button.t.on { background: #2a3442; border-color: var(--acc); color: #fff; }
+  button.t:focus-visible { outline: 1px solid var(--acc); }
+  .k { color: var(--dim); font-size: 10px; margin-left: 3px; }
+  label.s { display: flex; align-items: center; gap: 4px; color: var(--dim); }
+  input[type=range] { width: 74px; accent-color: var(--acc); }
+  #status { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: right; color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  #status > span { direction: ltr; unicode-bidi: isolate; }
+  #status b { color: var(--fg); font-weight: 600; }
+  #save.err { color: #ff7a7a; }
+  #view { position: fixed; left: 0; top: 35px; width: 100vw; height: calc(100vh - 93px); display: block; cursor: grab; touch-action: none; }
+  #view.pan-active { cursor: grabbing; }
+  #view.tool-mask, #view.tool-box { cursor: crosshair; }
+  #mini { position: fixed; left: 0; bottom: 0; width: 100vw; height: 57px; display: block; border-top: 1px solid var(--line); background: #0d0e10; cursor: pointer; touch-action: none; }
+  #help { position: fixed; right: 12px; top: 44px; width: 330px; background: #1c1e21ee; border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; display: none; z-index: 5; }
+  #help.show { display: block; }
+  #help table { border-collapse: collapse; width: 100%; }
+  #help td { padding: 2px 4px; vertical-align: top; }
+  #help td:first-child { color: var(--acc); white-space: nowrap; width: 112px; }
+  :root { --xsw: 36vw; --xsh: 58%; }
+  #side { position: fixed; right: 0; top: 35px; bottom: 0; width: var(--xsw); border-left: 1px solid var(--line); background: #000; display: none; flex-direction: column; z-index: 3; }
+  body.side-on #side { display: flex; }
+  body.side-on #view, body.side-on #mini { width: calc(100vw - var(--xsw) - 1px); }
+  #xs { position: relative; flex: 0 0 var(--xsh); min-height: 60px; overflow: hidden; }
+  body.annmin #xs { flex: 1 1 auto; }
+  body.noxs #xs, body.noxs #hsplit, body.annmin #hsplit { display: none; }
+  #hsplit { flex: 0 0 6px; cursor: row-resize; background: var(--bar); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); touch-action: none; }
+  #vsplit { position: fixed; top: 35px; bottom: 0; right: calc(var(--xsw) - 3px); width: 6px; cursor: col-resize; z-index: 6; display: none; touch-action: none; }
+  body.side-on #vsplit { display: block; }
+  #hsplit:hover, #hsplit.drag, #vsplit:hover, #vsplit.drag { background: #3a4a60; }
+  #xsc { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+  #xsinfo { position: absolute; left: 8px; right: 8px; top: 6px; pointer-events: none; text-shadow: 0 0 3px #000, 0 0 2px #000; font-variant-numeric: tabular-nums; }
+  #xsinfo span { color: var(--dim); font-size: 11px; }
+  #xsbtns { position: absolute; right: 6px; bottom: 6px; display: flex; gap: 4px; background: #1c1e21cc; border: 1px solid var(--line); border-radius: 5px; padding: 3px; }
+  #toast.info { background: #1b2a21; border-color: #2f6b45; color: #b8f5cc; }
+  #l3d { position: fixed; left: 24px; right: 24px; top: 44px; bottom: 24px; background: #0b0c0e; border: 1px solid var(--line); border-radius: 8px; z-index: 7; display: none; flex-direction: column; overflow: hidden; }
+  #l3d.show { display: flex; }
+  #l3dHead { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); flex-wrap: wrap; background: var(--bar); }
+  #l3dInfo { color: var(--dim); font-variant-numeric: tabular-nums; flex: 1 1 380px; min-width: 0; }
+  #l3dInfo b { color: var(--fg); font-weight: 600; }
+  #l3dBody { position: relative; flex: 1; min-height: 0; }
+  #l3dc { width: 100%; height: 100%; display: block; }
+  #l3dMsg { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); color: var(--dim); max-width: 70%; text-align: center; }
+  #l3dLeg { position: absolute; left: 12px; bottom: 10px; color: var(--dim); font-size: 11px; pointer-events: none; line-height: 1.5; }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 4px; }
+  button.t:disabled { opacity: 0.4; cursor: default; }
+  #ann { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg); font-variant-numeric: tabular-nums; }
+  body.annmin #ann { flex: 0 0 auto; }
+  #annHead { display: flex; align-items: center; gap: 6px; padding: 5px 8px; cursor: pointer; user-select: none; border-bottom: 1px solid var(--line); }
+  #annHead span { color: var(--dim); }
+  #annTog { margin-left: auto; color: var(--dim); }
+  #ann.min #annHead { border-bottom: 0; }
+  #ann.min #annBody { display: none; }
+  #annBody { overflow-y: auto; min-height: 0; }
+  .ar { display: flex; align-items: center; gap: 7px; padding: 3px 8px; cursor: pointer; white-space: nowrap; }
+  .ar:hover { background: #262a30; }
+  .ar.sel { background: #2a3442; }
+  .ar .c { width: 9px; height: 9px; border-radius: 2px; flex: none; box-sizing: border-box; }
+  .ar .m { margin-left: auto; color: var(--dim); }
+  #ctx { position: fixed; z-index: 9; background: #1c1e21; border: 1px solid var(--line); border-radius: 6px; padding: 4px 0; min-width: 210px; display: none; box-shadow: 0 6px 24px #000a; user-select: none; }
+  #ctx .h { padding: 4px 12px 6px; color: var(--dim); border-bottom: 1px solid var(--line); margin-bottom: 3px; white-space: nowrap; }
+  #ctx .h b { color: var(--fg); }
+  #ctx .i { padding: 5px 12px 5px 26px; cursor: pointer; display: flex; gap: 10px; position: relative; }
+  #ctx .i:hover { background: #2a3442; }
+  #ctx .i .k { margin-left: auto; color: var(--dim); font-size: 10px; }
+  #ctx .i.on::before { content: '\2713'; position: absolute; left: 10px; color: var(--acc); }
+  #ctx .i.danger { color: #ff8a8a; }
+  #ctx .sep { height: 1px; background: var(--line); margin: 3px 0; }
+  #ctx .nm { padding: 6px 10px 8px; display: flex; flex-direction: column; gap: 7px; width: 292px; }
+  #ctx .nm input { background: #121315; color: var(--fg); border: 1px solid var(--line); border-radius: 5px; height: 28px; padding: 0 8px; font: 15px/1 system-ui, sans-serif; }
+  #ctx .nm .pal { display: grid; grid-template-columns: repeat(9, 1fr); gap: 3px; }
+  #ctx .nm .pal button { background: #24272b; color: var(--fg); border: 1px solid var(--line); border-radius: 4px; height: 27px; font: 16px/1 "Gentium Plus", "GFS Didot", serif; cursor: pointer; padding: 0; }
+  #ctx .nm .pal button:hover { border-color: var(--acc); background: #2a3442; }
+  #ctx .nm .row2 { display: flex; gap: 6px; justify-content: flex-end; color: var(--dim); font-size: 11px; align-items: center; }
+  #ctx .nm .row2 span { margin-right: auto; }
+  /* strip switch: current scroll + strip on a button, menu grouped by scroll */
+  #swBtn { display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 9px 0 8px; border: 1px solid var(--line); border-radius: 6px; background: #24272b; }
+  #swBtn:hover { border-color: #3d434b; background: #2a2e33; }
+  #swBtn .sc { font-weight: 650; letter-spacing: .2px; }
+  #swBtn .st { color: var(--dim); max-width: 230px; overflow: hidden; text-overflow: ellipsis; }
+  #swBtn .cv { color: var(--dim); font-size: 9px; margin-left: 1px; }
+  #swMenu { position: fixed; z-index: 9; top: 38px; left: 8px; background: #1c1e21; border: 1px solid var(--line); border-radius: 8px; padding: 6px; min-width: 380px;
+    max-height: calc(100vh - 60px); overflow: auto; display: none; box-shadow: 0 10px 32px #000b; user-select: none; }
+  #swMenu .g { padding: 8px 8px 4px; color: var(--dim); font-size: 10.5px; letter-spacing: .6px; text-transform: uppercase; display: flex; gap: 8px; }
+  #swMenu .g:not(:first-child) { border-top: 1px solid var(--line); margin-top: 4px; }
+  #swMenu .g span { margin-left: auto; text-transform: none; letter-spacing: 0; }
+  #swMenu a { display: grid; grid-template-columns: 14px 1fr auto; align-items: center; gap: 2px 8px; padding: 6px 8px; border-radius: 5px; color: var(--fg); text-decoration: none; }
+  #swMenu a:hover { background: #2a3442; }
+  #swMenu a .ck { color: var(--acc); grid-row: span 2; }
+  #swMenu a .l { font-weight: 600; }
+  #swMenu a .n { color: var(--dim); font-variant-numeric: tabular-nums; font-size: 11px; text-align: right; grid-row: span 2; white-space: nowrap; }
+  #swMenu a .d { color: var(--dim); font-size: 11px; grid-column: 2; }
+  #swMenu a.cur { background: #233042; }
+  #swMenu a.off { opacity: .45; }
+  .seg { display: inline-flex; gap: 2px; }
+  /* home screen (no dataset open; the app's start page) */
+  #homeP { position: fixed; left: 0; right: 0; top: 35px; bottom: 0; display: none; overflow: auto; background: var(--bg); z-index: 4; }
+  body.home #homeP { display: block; }
+  body.home #menus .mb[data-m=edit], body.home #menus .mb[data-m=view] { display: none; }
+  body.home #view, body.home #mini, body.home #side, body.home #vsplit, body.home .grp:not(#batchgrp), body.home #status { display: none !important; }
+  #homeP .wrap { max-width: 860px; margin: 48px auto; padding: 0 20px; display: flex; flex-direction: column; gap: 18px; }
+  #homeP h1 { font-size: 22px; font-weight: 650; margin: 0; }
+  #homeP .sub { color: var(--dim); line-height: 1.6; }
+  #homeP .card { border: 1px solid var(--line); border-radius: 10px; background: var(--bar); overflow: hidden; }
+  #homeP .card .hd { padding: 10px 14px; color: var(--dim); font-size: 11px; letter-spacing: .5px; text-transform: uppercase; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 8px; }
+  #homeP .ds { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-top: 1px solid #25282d; }
+  #homeP .ds:first-of-type { border-top: 0; }
+  #homeP .ds:hover { background: #22262b; }
+  #homeP .ds .n { font-weight: 600; } #homeP .ds .m { color: var(--dim); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #homeP code { background: #121315; border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; font-size: 11px; word-break: break-all; }
+  #homeP .steps { margin: 0; padding-left: 20px; line-height: 1.8; color: var(--fg); }
+  /* menu bar + dialogs (12-19) */
+  #menus { display: flex; margin-right: 2px; }
+  button.mb { background: transparent; color: var(--fg); border: 0; height: 26px; padding: 0 9px; border-radius: 4px; font: inherit; cursor: default; }
+  button.mb:hover, button.mb.open { background: #2a3442; }
+  #mdrop { position: fixed; z-index: 10; background: #1c1e21; border: 1px solid var(--line); border-radius: 6px; padding: 4px 0; min-width: 270px; display: none; box-shadow: 0 8px 28px #000b; user-select: none; }
+  #mdrop .i { display: flex; align-items: center; gap: 14px; padding: 5px 14px 5px 28px; position: relative; cursor: default; white-space: nowrap; }
+  #mdrop .i:hover { background: #2a3442; }
+  #mdrop .i.dis { opacity: .4; pointer-events: none; }
+  #mdrop .i.on::before { content: '\2713'; position: absolute; left: 10px; color: var(--acc); }
+  #mdrop .i .k { margin-left: auto; color: var(--dim); font-size: 11px; }
+  #mdrop .sep { height: 1px; background: var(--line); margin: 4px 0; }
+  .modal { position: fixed; inset: 0; background: #000a; z-index: 20; display: none; align-items: center; justify-content: center; }
+  .modal.show { display: flex; }
+  .dlg { background: var(--bar); border: 1px solid var(--line); border-radius: 10px; width: min(900px, calc(100vw - 32px)); max-height: calc(100vh - 48px); display: flex; flex-direction: column; box-shadow: 0 16px 48px #000c; }
+  .dlg h2 { margin: 0; font-size: 14px; font-weight: 650; padding: 10px 12px 10px 16px; border-bottom: 1px solid var(--line); display: flex; align-items: center; }
+  .dlg h2 .x { margin-left: auto; }
+  .dlg .body { padding: 12px 16px; overflow: auto; display: flex; flex-direction: column; gap: 12px; }
+  .dlg .hint { color: var(--dim); line-height: 1.55; }
+  .dlg .pnl { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; flex: none; }
+  .dlg .pnl > .hd { padding: 6px 10px; background: #202328; color: var(--dim); font-size: 11px; letter-spacing: .4px; text-transform: uppercase; display: flex; gap: 8px; align-items: center; min-height: 22px; }
+  .dlg .row { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-top: 1px solid #25282d; cursor: default; min-width: 0; }
+  .dlg .row:first-child { border-top: 0; }
+  .dlg .row.click:hover { background: #262a30; cursor: pointer; }
+  .dlg .row.sel { background: #233042; }
+  .dlg .row .n { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dlg .row .m { color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dlg .row .r { margin-left: auto; display: flex; gap: 6px; flex: none; }
+  .dlg .list { max-height: 210px; overflow: auto; }
+  .dlg .empty { padding: 8px 10px; color: var(--dim); }
+  .dlg input[type=text], .dlg select { background: #121315; color: var(--fg); border: 1px solid var(--line); border-radius: 5px; height: 26px; padding: 0 8px; font: inherit; min-width: 0; }
+  .dlg .grid { display: grid; grid-template-columns: max-content 1fr; gap: 8px 12px; align-items: center; padding: 10px; }
+  .dlg .grid > label:nth-child(odd) { color: var(--dim); }
+  .dlg .log { font: 11px/1.45 ui-monospace, Menlo, monospace; background: #0d0e10; border: 1px solid var(--line); border-radius: 6px; padding: 8px; max-height: 170px; overflow: auto; white-space: pre-wrap; color: #b9c0c8; flex: none; }
+  .dlg .foot { padding: 10px 16px; border-top: 1px solid var(--line); display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
+  .dlg code { background: #121315; border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; font-size: 11px; word-break: break-all; }
+  .dlg .tree { font: 11.5px/1.6 ui-monospace, Menlo, monospace; color: #aab2bc; white-space: pre; background: #0d0e10; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; overflow: auto; flex: none; }
+  .dlg .tree b { color: var(--fg); font-weight: 600; }
+  .dlg a { color: var(--acc); }
+  button.pri { background: var(--acc); color: #071222; border: 0; border-radius: 5px; height: 28px; padding: 0 14px; font: inherit; font-weight: 650; cursor: pointer; }
+  button.pri:disabled { opacity: .45; cursor: default; }
+  button.sb { background: #2a2e33; color: var(--fg); border: 1px solid var(--line); border-radius: 5px; height: 26px; padding: 0 10px; font: inherit; cursor: pointer; white-space: nowrap; }
+  button.sb:hover { border-color: #3d434b; }
+  .tag { display: inline-block; padding: 1px 7px; border-radius: 9px; background: #2a3442; color: #b8d4ff; font-size: 10.5px; margin-left: 4px; }
+  .tag.g { background: #1b3326; color: #9fe6bd; }
+  .tag.w { background: #3b2f12; color: #ffd27a; }
+  #l3dHead .vs { width: 1px; height: 18px; background: var(--line); margin: 0 3px; }
+  #l3dCur { position: absolute; border: 1.5px solid #fff; border-radius: 50%; pointer-events: none; display: none; box-shadow: 0 0 0 1px #000a; transform: translate(-50%, -50%); }
+  #l3dRe.dirty { background: #3b2f12; border-color: #e0a526; color: #ffd27a; }
+  #l3dc.paint { cursor: crosshair; }
+  #toast { position: fixed; left: 50%; top: 46px; transform: translateX(-50%); background: #2b1d1d; border: 1px solid #6b2f2f; color: #ffb3b3; padding: 5px 10px; border-radius: 4px; display: none; z-index: 6; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <nav id="menus"><button class="mb" data-m="file">File</button><button class="mb" data-m="edit">Edit</button><button class="mb" data-m="view">View</button><button class="mb" data-m="help">Help</button></nav>
+  <div class="grp" id="batchgrp" style="display:none"><button class="t" id="swBtn" title="Switch scroll / strip"><span class="sc"></span><span class="st"></span><span class="cv">&#9660;</span></button></div>
+  <div id="swMenu"></div>
+  <div id="mdrop"></div>
+  <div class="grp" id="tools">
+    <button class="t" data-tool="pan" title="Pan (H) - drag to move; Space+drag works in every tool">Pan<span class="k">H</span></button>
+    <button class="t" data-tool="mask" title="Mask brush (M) - drag paints, X toggles erase, Shift+drag = rectangle, [ ] or Ctrl+wheel size">Mask<span class="k">M</span></button>
+    <button class="t" data-tool="box" title="Box (B) - drag a box; 1 = character (complete), 3 = character (partial), 2 = no ink; click a box to select, Del removes">Box<span class="k">B</span></button>
+  </div>
+  <div class="grp" id="modeGrp">
+    <button class="t" id="modeBtn" title="Mask: paint / erase (X)    Box: character complete / partial / no ink (1 / 3 / 2)"></button>
+  </div>
+  <div class="grp">
+    <button class="t" id="ctBtn" title="Show CT (C)">CT<span class="k">C</span></button>
+    <button class="t" id="inkBtn" title="Show ink (I)">Ink<span class="k">I</span></button>
+    <label class="s" id="inkOpL" title="Ink opacity">ink <input type="range" id="inkOp" min="0" max="100" value="70"></label>
+    <label class="s" id="inkFlL" title="Ink display cutoff: yellow starts at this ink value (0-255) and gets stronger above it. Default = the strip's background level (p70 of the inked papyrus). 'match ink' uses this value as the label cutoff">ink &ge; <input type="range" id="inkFl" min="0" max="254" value="0"><span id="inkFlV" style="min-width:26px">-</span></label>
+    <label class="s" title="CT contrast window (low / high)">CT <input type="range" id="ctLo" min="0" max="254"><input type="range" id="ctHi" min="1" max="255"></label>
+  </div>
+  <div class="grp" id="labGrp">
+    <button class="t" id="labBtn" title="Labels exactly as the export makes them (P): red = ink, green = background, inside the boxes">Labels<span class="k">P</span></button>
+    <label class="s" title="Cutoff offset for the box you are annotating (the last one drawn) and every box you draw next: cut = baseline + this offset, baseline = the box's automatic (Otsu) cutoff (auto) or the ink display cutoff (match ink). Boxes drawn before keep their cutoff. Per-box cut of any box: right-click it, Open in editor">cut <input type="range" id="cut" min="-128" max="128" value="0" step="1" disabled><span id="cutV" style="min-width:96px">0</span></label>
+    <button class="t" id="cutAuto" title="Cutoff = each box's automatic (Otsu) cutoff, offset 0, for the box you are annotating and the next ones" disabled>auto</button>
+    <button class="t" id="cutInk" title="Match cutoff to ink: the box you are annotating and every next box use the ink display cutoff (ink &ge;) + the cut offset, so the red label covers what is drawn yellow. Earlier boxes keep theirs" disabled>match ink</button>
+  </div>
+  <div id="status"><span id="pos"></span> &nbsp; <span id="save">-</span></div>
+</div>
+<canvas id="view"></canvas>
+<canvas id="mini"></canvas>
+<div id="side"><div id="xs"><canvas id="xsc"></canvas><div id="xsinfo"></div><div id="xsbtns"><button class="t" id="xsR" title="our turns' rings (R)">rings<span class="k">R</span></button></div></div><div id="hsplit" title="Drag: z-slice / annotations heights"></div><div id="ann"><div id="annHead" title="Annotations (N): click a row to go to the box, right-click for its menu; click here to fold"><span id="annTitle">Annotations</span><span id="annTog">&#x25BE;</span></div><div id="annBody"></div></div></div><div id="vsplit" title="Drag: strip / side panel width"></div>
+<div id="help">
+  <table>
+    <tr><td>wheel, + -</td><td>zoom (at cursor / centre); in Mask, Ctrl+wheel = brush size</td></tr>
+    <tr><td>drag / Space+drag</td><td>pan (Pan tool / any tool)</td></tr>
+    <tr><td>Shift+wheel, trackpad</td><td>scroll left / right</td></tr>
+    <tr><td>A D or ← →</td><td>scroll one screen</td></tr>
+    <tr><td>, .</td><td>previous / next turn</td></tr>
+    <tr><td>Home End</td><td>strip start / end</td></tr>
+    <tr><td>Ctrl+click</td><td>mark a point (blue) and show its z cross-section on the right</td></tr>
+    <tr><td>Z</td><td>cross-section panel on / off (in it: wheel zoom, drag pan, Shift+wheel z, Ctrl+click a ring = jump, R rings on / off)</td></tr>
+    <tr><td>F</td><td>fit strip height</td></tr>
+    <tr><td>minimap</td><td>click or drag to jump</td></tr>
+    <tr><td>M</td><td>mask brush; X paint/erase; Shift+drag rectangle; [ ] or hold Ctrl + wheel: brush size</td></tr>
+    <tr><td>B</td><td>box; 1 character (complete), 3 character (partial), 2 no ink; click selects, Del removes; with a box selected 1 / 2 / 3 change its class and its edges / corners drag to resize</td></tr>
+    <tr><td>N</td><td>annotations list (bottom right) open / folded: click a row = go to the box, right-click = its menu</td></tr>
+    <tr><td>right-click a box</td><td>menu: name the letter (F2: type it or click a Greek letter; ? marks an uncertain reading), open in the 3D label editor, zoom to it, change its class, delete</td></tr>
+    <tr><td>P</td><td>labels on / off: red ink (prediction &ge; the box's cut), green background (complete boxes, no-ink boxes)</td></tr>
+    <tr><td>cut, auto, match ink</td><td>cutoff for the box you are annotating (the last one drawn) and every box drawn after it = baseline + offset (slider, starts at 0); earlier boxes keep theirs. Baseline: auto = Otsu in each box; match ink = the ink display cutoff (ink &ge;). Any box's own cut: right-click it, Open in editor</td></tr>
+    <tr><td>ink &ge;</td><td>ink display cutoff: yellow starts at this ink value (default: the strip's background level)</td></tr>
+    <tr><td>V</td><td>3D label editor of the selected box (ink from the verso face to the void, background slab to the surface)</td></tr>
+    <tr><td>in the 3D editor</td><td>R rotate, I paint ink, N paint non-ink, E erase; [ ] or Ctrl+wheel brush size; Enter recalculate; 1 / 3 / 2 class; Ctrl+Z undo; Esc close</td></tr>
+    <tr><td>File menu</td><td>Import data (Ctrl+O): a folder with tifxyz meshes + CT / ink / labels, or a .twill / .trill; Export .trill (3D + 2D) / .twill (2D); where the files are</td></tr>
+    <tr><td>C I</td><td>toggle CT / ink</td></tr>
+    <tr><td>Ctrl+Z</td><td>undo last edit (mask or box)</td></tr>
+    <tr><td>Esc</td><td>cancel drag / clear selection</td></tr>
+  </table>
+</div>
+<div id="toast"></div>
+<div id="ctx"></div>
+<div id="l3d">
+  <div id="l3dHead">
+    <span class="seg" id="l3dTools" title="Label brush: paint on the label (ink, non-ink, erase), then Recalculate. Rotate: drag turns the view"><button class="t on" data-l3t="orbit" title="Rotate the view (R): drag rotate, right-drag pan, wheel zoom">rotate<span class="k">R</span></button><button class="t" data-l3t="ink" title="Paint ink (I)">ink<span class="k">I</span></button><button class="t" data-l3t="bg" title="Paint non-ink / background (N)">non-ink<span class="k">N</span></button><button class="t" data-l3t="erase" title="Erase the label: unlabelled (E)">erase<span class="k">E</span></button></span>
+    <label class="s" title="brush radius in pixels ([ ] or Ctrl+wheel)">brush <input type="range" id="l3dBr" min="1" max="64" value="6"><span id="l3dBrV" style="min-width:18px">6</span></label>
+    <button class="t" id="l3dRe" title="Recalculate the 3D label from the current class, cutoff and brush strokes (Enter)">Recalculate<span class="k">&#x21B5;</span></button>
+    <span class="vs"></span>
+    <span class="seg" title="class of this box (1 / 3 / 2)"><button class="t" data-l3c="char">complete</button><button class="t" data-l3c="charp">partial</button><button class="t" data-l3c="noink">no ink</button></span>
+    <select id="l3dSrc" title="what the box's label starts from before the brush strokes" style="display:none;background:#121315;color:var(--fg);border:1px solid var(--line);border-radius:4px;height:24px;font:inherit"><option value="cut">from ink cutoff</option><option value="labels">from imported labels</option></select>
+    <label class="s" id="l3dCutL" title="ink cutoff of this box (0-255 on the ink map)">cut <input type="range" id="l3dCut" min="0" max="255" value="128"><span id="l3dCutV" style="min-width:52px">-</span></label>
+    <button class="t" id="l3dCutAuto" title="automatic cutoff (Otsu inside the box)">auto</button>
+    <span class="vs"></span>
+    <span class="seg"><button class="t on" id="l3dFlat" title="Flattened frame: along the strip (u, v) with the depth exaggerated">flattened</button><button class="t" id="l3dWorld" title="True 3D: scan voxels, turned so the box faces you">true 3D</button></span>
+    <label class="s" title="depth exaggeration">depth &times; <input type="range" id="l3dEx" min="1" max="10" step="0.5" value="4"><span id="l3dExV">4</span></label>
+    <button class="t" id="l3dInk" title="Show ink only">ink only</button>
+    <button class="t on" id="l3dSurf" title="Show the unlabelled papyrus of the box as a thin grey surface (the brush can paint on it)">surface</button>
+    <button class="t" id="l3dSec" title="Normal sections through the box: CT along the normal with the label columns (new tab)">sections</button>
+    <span id="l3dInfo"></span>
+    <button class="t" id="l3dX" title="Close (Esc)">&#x2715;</button>
+  </div>
+  <div id="l3dBody"><canvas id="l3dc"></canvas><div id="l3dCur"></div><div id="l3dMsg"></div>
+    <div id="l3dLeg"><span class="sw" style="background:#ff2a3d"></span>ink: verso face &rarr; void / next winding &nbsp; <span class="sw" style="background:#29db78"></span>background: verso face &rarr; surface &nbsp; <span class="sw" style="background:#4a5058"></span>unlabelled &nbsp; (ink face = up: the side the text is read from) &middot; rotate: drag, right-drag pan, wheel zoom &middot; brush: drag paints, right-drag rotates</div></div>
+</div>
+<div class="modal" id="modal"><div class="dlg" id="dlg"></div></div>
+<div id="homeP"><div class="wrap">
+  <div><h1>inkr</h1><div class="sub">Label ink on unrolled scroll surfaces, in 2D and in 3D. Open a dataset below, open a folder, or import one.</div></div>
+  <div class="card"><div class="hd">Datasets<button class="sb" id="homeOpen" style="margin-left:auto">Open folder…</button><button class="pri" id="homeImp">Import data…</button></div><div id="homeList"><div class="ds"><span class="m">Loading…</span></div></div></div>
+  <div class="card"><div class="hd">How to start</div><div style="padding:12px 14px">
+    <ol class="steps"><li>Put a folder with a <b>tifxyz mesh</b> (<code>x.tif y.tif z.tif meta.json</code>) and its images (CT, ink prediction, labels) into <code id="homeInbox">inbox/</code>, or a <code>.twill</code> / <code>.trill</code> file.</li>
+      <li><b>File &gt; Import data</b> (Ctrl+O): pick it, check the scroll and scan, Import.</li>
+      <li>Open the dataset. Box a letter (B), right-click it to name it, press V for the 3D label editor.</li>
+      <li><b>File &gt; Export labels</b>: <code>.trill</code> (3D voxels + 2D) or <code>.twill</code> (2D).</li></ol></div></div>
+</div></div>
+<script>
+'use strict';
+// ------------------------------------------------------------------------------------------------------------------ state
+const $ = (id) => document.getElementById(id);
+const cv = $('view'), ctx = cv.getContext('2d'), mini = $('mini'), mctx = mini.getContext('2d');
+let INFO = null, INKED = new Set();                                       // /api/info
+const S = {
+  cx: 0, cy: 0, s: 1,                                   // view centre (level-0 strip px) and scale (CSS px per strip px)
+  tool: 'pan', maskMode: 'add', boxCls: 'char', brush: 24,
+  showCT: true, showInk: true, inkOp: 0.7, ctLo: 0, ctHi: 255,
+  boxes: [], sel: null, mouse: null, drag: null, space: false, ctrl: false,
+};
+const PREF_KEY = 'strip_annotator_prefs_v1';
+let W = 0, H = 0, DPR = 1;
+
+// ------------------------------------------------------------------------------------------------------------------ tiles
+const T = 512;
+const cache = new Map();                                // key -> {img, state: 'loading'|'ok'|'err', t}
+const CACHE_MAX = 900, MAX_INFLIGHT = 10;
+let inflight = 0; const wanted = new Map();             // key -> {url, prio}
+const maskVer = new Map();                              // `${L}/${tx}/${ty}` -> version (bumped by edits)
+
+function tileUrl(kind, L, tx, ty) {                     // sid: strip id (tiles are cached by the browser)
+  if (kind === 'ct') return `/tile/ct/${L}/${tx}/${ty}.png?lo=${S.ctLo}&hi=${S.ctHi}&sid=${INFO.sid}`;
+  if (kind === 'ink') return `/tile/ink/${L}/${tx}/${ty}.png?fl=${S.inkFl}&sid=${INFO.sid}`;
+  if (kind === 'lab') return `/tile/lab/${L}/${tx}/${ty}.png?v=${LABV}&sid=${INFO.sid}&s=${SESSION}`;
+  return `/tile/mask/${L}/${tx}/${ty}.png?v=${maskVer.get(`${L}/${tx}/${ty}`) || 0}&sid=${INFO.sid}&s=${SESSION}`;
+}
+const SESSION = Date.now().toString(36);
+let LABV = '0';                                          // label tiles: version = hash of the boxes (class, corners, cut)
+function strHash(t) { let h = 2166136261; for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); }                // mask tiles: per page load (the mask may change between sessions)
+function getTile(kind, L, tx, ty, prio) {
+  const url = tileUrl(kind, L, tx, ty);
+  const e = cache.get(url);
+  if (e) { cache.delete(url); cache.set(url, e); return e.state === 'ok' ? e.img : null; }   // LRU touch
+  const w = wanted.get(url); if (!w || prio < w.prio) wanted.set(url, { url, prio });
+  return null;
+}
+function pump() {
+  if (inflight >= MAX_INFLIGHT || wanted.size === 0) return;
+  const list = [...wanted.values()].sort((a, b) => a.prio - b.prio);
+  for (const w of list) {
+    if (inflight >= MAX_INFLIGHT) break;
+    wanted.delete(w.url);
+    if (cache.has(w.url)) continue;
+    const img = new Image(), ent = { img, state: 'loading', t: performance.now() };
+    cache.set(w.url, ent); inflight++;
+    img.onload = () => { ent.state = 'ok'; inflight--; redraw(); pump(); };
+    img.onerror = () => { ent.state = 'err'; inflight--; setTimeout(() => { if (cache.get(w.url) === ent) cache.delete(w.url); }, 3000); pump(); };
+    img.src = w.url;
+  }
+  while (cache.size > CACHE_MAX) {                      // evict least recently used finished tiles
+    const k = cache.keys().next().value, e = cache.get(k);
+    if (e.state === 'loading') { cache.delete(k); cache.set(k, e); break; }
+    e.img.src = ''; cache.delete(k);
+  }
+}
+
+// ------------------------------------------------------------------------------------------------------------------ geometry
+const toScreen = (x, y) => [(x - S.cx) * S.s + W / 2, (y - S.cy) * S.s + H / 2];
+const toStrip = (sx, sy) => [S.cx + (sx - W / 2) / S.s, S.cy + (sy - H / 2) / S.s];
+function levelFor(s) { const L = Math.floor(Math.log2(1 / (s * DPR))); return Math.max(0, Math.min(INFO.levels - 1, L)); }
+function levelDims(L) { let h = INFO.height, w = INFO.width; for (let i = 0; i < L; i++) { h = Math.ceil(h / 2); w = Math.ceil(w / 2); } return [h, w]; }
+function clampView() {
+  const minS = Math.max(1, H) / INFO.height * 0.5, maxS = 16;   // never smaller than half the fit-height view (the strip is ~100x wider than tall)
+  S.s = Math.max(minS, Math.min(maxS, S.s));
+  const hw = W / 2 / S.s, hh = H / 2 / S.s;
+  S.cx = INFO.width > 2 * hw ? Math.max(hw * 0.2, Math.min(INFO.width - hw * 0.2, S.cx)) : INFO.width / 2;
+  S.cy = INFO.height > 2 * hh ? Math.max(hh * 0.2, Math.min(INFO.height - hh * 0.2, S.cy)) : INFO.height / 2;
+}
+function turnIndexAt(x) {                               // turns are laid left to right, sorted by x0
+  const t = INFO.turns; let lo = 0, hi = t.length - 1, ans = -1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (t[m].x0 <= x) { ans = m; lo = m + 1; } else hi = m - 1; }
+  return ans >= 0 && x < t[ans].x0 + t[ans].w ? ans : -1;
+}
+
+// ------------------------------------------------------------------------------------------------------------------ drawing
+let rafPending = false;
+function redraw() { if (!rafPending) { rafPending = true; requestAnimationFrame(draw); } }
+function drawLayer(kind, L, alpha) {
+  const [lh, lw] = levelDims(L), f = 2 ** L, span = T * f;
+  const [x0, y0] = toStrip(0, 0), [x1, y1] = toStrip(W, H);
+  const tx0 = Math.max(0, Math.floor(x0 / span)), tx1 = Math.min(Math.ceil(lw / T) - 1, Math.floor(x1 / span));
+  const ty0 = Math.max(0, Math.floor(y0 / span)), ty1 = Math.min(Math.ceil(lh / T) - 1, Math.floor(y1 / span));
+  const top = INFO.levels - 1;                          // always keep the coarsest tiles of the view: instant fallback after a long jump
+  if (L < top) {
+    const ts = T * 2 ** top, [th, tw] = levelDims(top);
+    for (let ty = Math.max(0, Math.floor(y0 / ts)); ty <= Math.min(Math.ceil(th / T) - 1, Math.floor(y1 / ts)); ty++)
+      for (let tx = Math.max(0, Math.floor(x0 / ts)); tx <= Math.min(Math.ceil(tw / T) - 1, Math.floor(x1 / ts)); tx++) getTile(kind, top, tx, ty, -1);
+  }
+  ctx.globalAlpha = alpha;
+  for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+    const rx0 = tx * span, ry0 = ty * span, rx1 = Math.min(INFO.width, rx0 + span), ry1 = Math.min(INFO.height, ry0 + span);
+    const [cxs, cys] = [(rx0 + rx1) / 2, (ry0 + ry1) / 2];
+    const prio = Math.hypot(cxs - S.cx, cys - S.cy) / span;
+    let img = getTile(kind, L, tx, ty, prio), sL = L, atx = tx, aty = ty;
+    if (!img) {                                         // fall back to the nearest loaded ancestor (never request it)
+      for (let A = L + 1; A < INFO.levels && !img; A++) {
+        const d = A - L, ax = tx >> d, ay = ty >> d, url = tileUrl(kind, A, ax, ay), e = cache.get(url);
+        if (e && e.state === 'ok') { img = e.img; sL = A; atx = ax; aty = ay; }
+      }
+      if (!img) continue;
+    }
+    const af = 2 ** sL, ax0 = atx * T * af, ay0 = aty * T * af;  // strip origin of the image actually drawn
+    const sx = (rx0 - ax0) / af, sy = (ry0 - ay0) / af, sw = (rx1 - rx0) / af, sh = (ry1 - ry0) / af;
+    const cw = Math.min(sw, img.naturalWidth - sx), ch = Math.min(sh, img.naturalHeight - sy);
+    if (cw <= 0 || ch <= 0) continue;
+    const [dx, dy] = toScreen(rx0, ry0);
+    ctx.drawImage(img, sx, sy, cw, ch, dx, dy, cw * af * S.s, ch * af * S.s);
+  }
+  ctx.globalAlpha = 1;
+}
+function draw() {
+  rafPending = false; if (!INFO) return;
+  wanted.clear();                                       // only tiles visible in this frame are requested
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  const L = levelFor(S.s);
+  ctx.imageSmoothingEnabled = S.s * DPR < 2;            // voxel-sharp when zoomed in, smooth when zoomed out (as VC3D)
+  if (S.showCT) drawLayer('ct', L, 1);
+  if (S.showInk && INFO.has_ink) drawLayer('ink', L, S.inkOp);
+  if (S.showLab) drawLayer('lab', L, 0.8);
+  drawLayer('mask', L, 0.42);
+  drawPending();
+  drawTurns(); drawBoxes(); drawOverlay(); drawProbe();
+  pump(); drawMini(); updateStatus();
+}
+function drawTurns() {
+  ctx.save(); ctx.lineWidth = 1; ctx.font = '11px system-ui, sans-serif'; ctx.textBaseline = 'top';
+  const [x0] = toStrip(0, 0), [x1] = toStrip(W, 0), vis = INFO.turns.filter((t) => t.x0 + t.w >= x0 && t.x0 <= x1);
+  vis.forEach((t, i) => {
+    const [sx] = toScreen(t.x0, 0), [ex] = toScreen(t.x0 + t.w, 0);
+    if (sx >= 0) { ctx.strokeStyle = 'rgba(120,170,255,0.55)'; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(Math.round(sx) + 0.5, 0); ctx.lineTo(Math.round(sx) + 0.5, H); ctx.stroke(); }
+    const lx = Math.max(sx + 4, 4), tw = ctx.measureText(t.turn).width;          // a pinned label must not run into the next turn's label
+    if (lx + tw + 6 <= ex) {
+      ctx.setLineDash([]); ctx.fillStyle = 'rgba(10,12,16,0.72)'; ctx.fillRect(lx - 3, 2, tw + 6, 15);   // readable on bright CT
+      ctx.fillStyle = 'rgba(170,205,255,1)'; ctx.fillText(t.turn, lx, 4);
+    }
+  });
+  ctx.restore();
+}
+function boxRect(b) { const [a, c] = toScreen(b.x0, b.y0), [d, e] = toScreen(b.x1, b.y1); return [a, c, d - a, e - c]; }
+function drawBoxes() {
+  ctx.save(); ctx.font = '11px system-ui, sans-serif'; ctx.textBaseline = 'bottom';
+  for (const b of S.boxes) {
+    const [x, y, w, h] = boxRect(b); if (x > W || y > H || x + w < 0 || y + h < 0) continue;
+    const col = b.cls === 'noink' ? getVar('--noink') : getVar('--char');
+    ctx.lineWidth = S.sel === b.id ? 2.5 : 1.5; ctx.strokeStyle = col; ctx.setLineDash(b.cls === 'char' ? [] : b.cls === 'charp' ? [2, 3] : [6, 4]);
+    ctx.strokeRect(Math.round(x) + 0.5, Math.round(y) + 0.5, Math.round(w), Math.round(h));
+    if (S.sel === b.id) { ctx.fillStyle = col + '22'; ctx.fillRect(x, y, w, h); }
+    ctx.setLineDash([]); ctx.fillStyle = col;
+    if (b.name) { ctx.font = '600 14px system-ui, sans-serif'; ctx.fillText(b.name + (b.cls === 'charp' ? ' (partial)' : ''), x + 2, y - 2); ctx.font = '11px system-ui, sans-serif'; }
+    else ctx.fillText(b.cls === 'char' ? 'char' : b.cls === 'charp' ? 'char (partial)' : 'no ink', x + 2, y - 2);
+  }
+  ctx.restore();
+}
+function drawOverlay() {
+  const d = S.drag, m = S.mouse;
+  ctx.save();
+  if (d && (d.kind === 'box' || d.kind === 'mrect')) {
+    const [a, b] = toScreen(Math.min(d.x0, d.x1), Math.min(d.y0, d.y1)), [c, e] = toScreen(Math.max(d.x0, d.x1), Math.max(d.y0, d.y1));
+    ctx.lineWidth = 1.5; ctx.setLineDash([5, 3]);
+    ctx.strokeStyle = d.kind === 'box' ? (S.boxCls === 'noink' ? getVar('--noink') : getVar('--char')) : (S.maskMode === 'add' ? getVar('--mask') : '#fff');
+    ctx.strokeRect(a, b, c - a, e - b);
+  }
+  if (S.tool === 'mask' && m && !(d && d.kind === 'mrect')) {   // brush outline
+    ctx.setLineDash([]); ctx.lineWidth = 1; ctx.strokeStyle = S.maskMode === 'add' ? 'rgba(255,80,80,0.95)' : 'rgba(255,255,255,0.95)';
+    ctx.beginPath(); ctx.arc(m.sx, m.sy, Math.max(1, S.brush * S.s), 0, 2 * Math.PI); ctx.stroke();
+  }
+  ctx.restore();
+}
+// strokes sent but whose mask tiles have not been reloaded yet: drawn client-side so the edit never flickers
+const pending = [];
+function drawPending() {
+  const now = performance.now();
+  for (let i = pending.length - 1; i >= 0; i--) if (pending[i].done && now - pending[i].done > 1500) pending.splice(i, 1);
+  ctx.save();
+  for (const p of pending) {
+    ctx.globalAlpha = 0.42;
+    if (p.mode === 'add') { ctx.fillStyle = getVar('--mask'); ctx.strokeStyle = getVar('--mask'); ctx.globalCompositeOperation = 'source-over'; }
+    else { ctx.fillStyle = '#000'; ctx.strokeStyle = '#000'; ctx.globalAlpha = 0.0; }        // erase previews: nothing to draw on top
+    if (p.kind === 'stroke') {
+      ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = 2 * p.r * S.s; ctx.beginPath();
+      p.pts.forEach(([x, y], i) => { const [a, b] = toScreen(x, y); i ? ctx.lineTo(a, b) : ctx.moveTo(a, b); });
+      if (p.pts.length === 1) { const [a, b] = toScreen(...p.pts[0]); ctx.arc(a, b, p.r * S.s, 0, 2 * Math.PI); ctx.fill(); } else ctx.stroke();
+    } else {
+      const [a, b] = toScreen(p.x0, p.y0), [c, e] = toScreen(p.x1, p.y1); ctx.fillRect(a, b, c - a, e - b);
+    }
+  }
+  ctx.restore();
+}
+const varCache = {}; function getVar(n) { return varCache[n] || (varCache[n] = getComputedStyle(document.documentElement).getPropertyValue(n).trim()); }
+
+// ------------------------------------------------------------------------------------------------------------------ minimap
+const MINI = { img: null, ink: null, mask: null, key: '' };
+function loadMini(force) {
+  const w = Math.max(16, Math.round(W * DPR)), h = Math.max(4, Math.round(56 * DPR)), key = `${w}x${h}/${S.ctLo}/${S.ctHi}/${S.inkFl}`;
+  const mk = (src) => new Promise((res) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = src; });
+  if (key !== MINI.key || force === 'all') {
+    MINI.key = key;
+    mk(`/overview/ct.png?w=${w}&h=${h}&lo=${S.ctLo}&hi=${S.ctHi}&sid=${INFO.sid}`).then((im) => { if (MINI.key === key) { MINI.img = im; redraw(); } });
+    if (INFO.has_ink) mk(`/overview/ink.png?w=${w}&h=${h}&fl=${S.inkFl}&sid=${INFO.sid}`).then((im) => { if (MINI.key === key) { MINI.ink = im; redraw(); } });
+  }
+  mk(`/overview/mask.png?w=${w}&h=${h}&t=${Date.now()}`).then((im) => { if (MINI.key === key) { MINI.mask = im; redraw(); } });
+}
+let miniMaskTimer = 0; function refreshMiniMask() { clearTimeout(miniMaskTimer); miniMaskTimer = setTimeout(() => loadMini(), 600); }
+function drawMini() {
+  const w = mini.clientWidth, h = mini.clientHeight;
+  mctx.setTransform(DPR, 0, 0, DPR, 0, 0); mctx.fillStyle = '#0d0e10'; mctx.fillRect(0, 0, w, h);
+  mctx.imageSmoothingEnabled = true;
+  if (MINI.img) mctx.drawImage(MINI.img, 0, 0, w, h);
+  if (MINI.ink && S.showInk) { mctx.globalAlpha = S.inkOp; mctx.drawImage(MINI.ink, 0, 0, w, h); mctx.globalAlpha = 1; }
+  if (MINI.mask) { mctx.globalAlpha = 0.5; mctx.drawImage(MINI.mask, 0, 0, w, h); mctx.globalAlpha = 1; }
+  const kx = w / INFO.width, ky = h / INFO.height;
+  mctx.font = '10px system-ui, sans-serif'; mctx.textBaseline = 'top';
+  let lastLabel = -1e9;
+  for (const t of INFO.turns) {
+    const x = Math.round(t.x0 * kx) + 0.5; mctx.strokeStyle = 'rgba(120,170,255,0.35)'; mctx.beginPath(); mctx.moveTo(x, 0); mctx.lineTo(x, h); mctx.stroke();
+    if (x - lastLabel > 34) { mctx.fillStyle = 'rgba(160,195,255,0.75)'; mctx.fillText(t.turn.replace(/^T0*/, 'T'), x + 2, 1); lastLabel = x; }
+  }
+  for (const b of S.boxes) { mctx.fillStyle = b.cls === 'noink' ? getVar('--noink') : getVar('--char'); mctx.fillRect(Math.floor(b.x0 * kx), h - 5, Math.max(2, (b.x1 - b.x0) * kx), 4); }
+  const [vx0, vy0] = toStrip(0, 0), [vx1, vy1] = toStrip(W, H);
+  mctx.strokeStyle = '#fff'; mctx.lineWidth = 1.5;
+  mctx.strokeRect(vx0 * kx, Math.max(0, vy0 * ky), Math.max(3, (vx1 - vx0) * kx), Math.min(h, (vy1 - vy0) * ky));
+}
+
+// ------------------------------------------------------------------------------------------------------------------ status
+function fmt(n) { return Math.round(n).toLocaleString('en-US'); }
+function updateStatus() {
+  const m = S.mouse; let s = `${(S.s * 100).toFixed(S.s < 0.1 ? 1 : 0)}%`;
+  if (m) {
+    const [x, y] = [m.x, m.y], i = turnIndexAt(x);
+    s = (i >= 0 ? `<b>${INFO.turns[i].turn}</b> (${INFO.turns[i].ring}${INKED.has(INFO.turns[i].turn) ? '' : ', no ink yet'}) u ${fmt(x - INFO.turns[i].x0)} v ${fmt(y - INFO.turns[i].y0)} · ` : '') + `strip ${fmt(x)}, ${fmt(y)} · ` + s;
+  }
+  const el = $('pos'); if (el._last !== s) { el.innerHTML = s; el._last = s; }
+}
+let saveState = 'saved'; function setSave(st, msg) { saveState = st; const e = $('save'); e.textContent = msg || st; e.className = st === 'error' ? 'err' : ''; }
+function toast(msg, info) { const t = $('toast'); t.textContent = msg; t.className = info ? 'info' : ''; t.style.display = 'block'; clearTimeout(toast._t); toast._t = setTimeout(() => (t.style.display = 'none'), info ? 7000 : 3500); }
+
+// ------------------------------------------------------------------------------------------------------------------ edits
+let opChain = Promise.resolve(), opsPending = 0;            // edits are sent strictly in order
+function post(path, body) {
+  opsPending++; setSave('saving', 'saving…');
+  const p = opChain.then(async () => {
+    let r;
+    for (let attempt = 0; ; attempt++) {                    // server unreachable (e.g. restarting): retry for ~10 s, in order
+      try { r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Strip-Sid': INFO ? INFO.sid : '' }, body: JSON.stringify(body || {}) }); break; }
+      catch (err) {
+        if (attempt >= 20) throw new Error('server unreachable');
+        setSave('saving', 'reconnecting…'); await new Promise((res) => setTimeout(res, 500));
+      }
+    }
+    const j = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
+    if (!r.ok || j.error) throw new Error(j.error || `HTTP ${r.status}`);
+    return j;
+  });
+  opChain = p.catch(() => {});
+  return p.then((j) => { if (--opsPending === 0) setSave('saved', 'saved'); return j; },
+                (e) => { --opsPending; setSave('error', 'not saved'); toast(`Edit rejected: ${e.message}`); throw e; });
+}
+function bumpMask(bbox) {                                    // new versions for every mask tile under bbox (level-0 px), all levels
+  if (!bbox) return;
+  for (let L = 0; L < INFO.levels; L++) {
+    const span = T * 2 ** L;
+    for (let ty = Math.floor(bbox[1] / span); ty <= Math.floor((bbox[3] - 1) / span); ty++)
+      for (let tx = Math.floor(bbox[0] / span); tx <= Math.floor((bbox[2] - 1) / span); tx++) { const k = `${L}/${tx}/${ty}`; maskVer.set(k, (maskVer.get(k) || 0) + 1); }
+  }
+  refreshMiniMask();
+}
+function sendMask(op) {
+  const pv = { ...op }; pending.push(pv); redraw();
+  post('/api/op', op).then((j) => { bumpMask(j.bbox); pv.done = performance.now(); redraw(); },
+                            () => { pending.splice(pending.indexOf(pv), 1); redraw(); });
+}
+async function loadBoxes() {
+  const r = await fetch('/api/boxes'); S.boxes = await r.json(); LABV = strHash(JSON.stringify(S.boxes));
+  if (S.sel && !S.boxes.some((b) => b.id === S.sel)) S.sel = null;
+  syncCut(); renderAnn(); l3SyncEdit(); redraw();
+}
+function selBox() { return S.sel ? S.boxes.find((b) => b.id === S.sel) || null : null; }
+function selectBox(id) { S.sel = id; syncCut(); annMarkSel(); redraw(); }
+let cutReq = 0;
+S.cutOff = 0; S.curBox = null; S.cutBase = 'auto';      // toolbar cut = baseline + offset for the box being annotated (last drawn) + every later box
+function curBox() { return S.curBox ? S.boxes.find((b) => b.id === S.curBox) || null : null; }
+function fmtOff(v) { return v > 0 ? `+${v}` : `${v}`; }
+function inkCut() { return Math.max(0, Math.min(255, S.inkFl + S.cutOff)); }     // 'match ink': the display cutoff + offset
+function cutFields() {                                    // box fields for the current baseline + offset (op 'box' / 'box_set')
+  if (S.cutBase === 'ink') return { cut: inkCut() };
+  return S.cutOff ? { cut_off: S.cutOff } : null;
+}
+async function syncCut() {                               // the slider shows the offset; the label: baseline, offset, the current box's resulting cut
+  const el = $('cut'), on = !!INFO && INFO.has_ink, b = curBox(), id = ++cutReq;
+  el.disabled = !on; $('cutAuto').disabled = !on; $('cutInk').disabled = !on; if (+el.value !== S.cutOff) el.value = S.cutOff;
+  setToggle('cutAuto', S.cutBase === 'auto'); setToggle('cutInk', S.cutBase === 'ink');
+  if (!on) { $('cutV').textContent = 'no ink map'; return; }
+  const base = S.cutBase === 'ink' ? `ink ${S.inkFl} ${fmtOff(S.cutOff)}` : `auto ${fmtOff(S.cutOff)}`;
+  $('cutV').textContent = base;
+  if (!b || b.cls === 'noink') return;
+  try {
+    const j = await (await fetch(`/api/boxcut?box=${b.id}`)).json(); if (id !== cutReq) return;
+    $('cutV').textContent = `${base} · #${b.id} ${j.used}`;
+  } catch (e) {}
+}
+function applyCur() {                                     // the box being annotated follows the baseline + offset; earlier boxes never do
+  const b = curBox(); syncCut(); if (!b || b.cls === 'noink') return;
+  const f = cutFields() || { cut: null };
+  post('/api/op', { kind: 'box_set', target: b.id, ...f }).then(loadBoxes, loadBoxes);
+}
+function setCutOff(v) { S.cutOff = v; applyCur(); }
+function setCutBase(base) { S.cutBase = base; S.cutOff = 0; applyCur(); }
+function setSelBox(fields) { const b = selBox(); if (!b) return Promise.resolve(); return post('/api/op', { kind: 'box_set', target: b.id, ...fields }).then(loadBoxes, loadBoxes); }
+// ---- annotations list (bottom right) and the box menu (right-click a box on the strip or in the list)
+const CLS_NAME = { char: 'complete', charp: 'partial', noink: 'no ink' };
+function clsChip(el, cls) { const c = cls === 'noink' ? getVar('--noink') : getVar('--char'); el.style.background = cls === 'charp' ? 'transparent' : c; el.style.border = `1.5px ${cls === 'charp' ? 'dotted' : 'solid'} ${c}`; }
+function renderAnn() {
+  const el = $('annBody'), bs = [...S.boxes].sort((a, b) => a.x0 - b.x0 || a.y0 - b.y0), n = (c) => S.boxes.filter((b) => b.cls === c).length;
+  $('annTitle').innerHTML = `Annotations <b>${S.boxes.length}</b> <span>&middot; ${n('char')} complete &middot; ${n('charp')} partial &middot; ${n('noink')} no ink</span>`;
+  el.textContent = '';
+  if (!bs.length) { const r = document.createElement('div'); r.className = 'ar'; r.style.cursor = 'default'; r.style.color = 'var(--dim)'; r.textContent = 'No boxes yet: Box tool (B), drag around a letter'; el.appendChild(r); return; }
+  const frag = document.createDocumentFragment();
+  for (const b of bs) {
+    const r = document.createElement('div'); r.className = 'ar' + (b.id === S.sel ? ' sel' : ''); r.dataset.id = b.id;
+    const c = document.createElement('span'); c.className = 'c'; clsChip(c, b.cls);
+    const t = document.createElement('span'); t.textContent = `${b.turn || '?'} · ${b.name ? b.name + ' · ' : ''}${CLS_NAME[b.cls] || b.cls}`;
+    const m = document.createElement('span'); m.className = 'm'; m.textContent = `#${b.id} · ${b.x1 - b.x0}×${b.y1 - b.y0} px${b.cls === 'noink' ? '' : b.src === 'labels' ? ' · imported labels' : ' · cut ' + (b.cut ?? 'auto')}${b.paint ? ` · ${b.paint.length} brush` : ''}`;
+    r.append(c, t, m); frag.appendChild(r);
+  }
+  el.appendChild(frag);
+}
+function annMarkSel() {
+  let hit = null;
+  for (const r of $('annBody').children) { const on = +r.dataset.id === S.sel; r.classList.toggle('sel', on); if (on) hit = r; }
+  if (hit && !$('ann').classList.contains('min')) hit.scrollIntoView({ block: 'nearest' });
+}
+function goToBox(b) {
+  S.cx = (b.x0 + b.x1) / 2; S.cy = (b.y0 + b.y1) / 2; S.s = Math.min(16, W * 0.6 / Math.max(1, b.x1 - b.x0), H * 0.6 / Math.max(1, b.y1 - b.y0));
+  clampView(); selectBox(b.id); savePrefsSoon(); redraw();
+}
+function hideCtx() { $('ctx').style.display = 'none'; }
+function showCtx(id, x, y) {
+  const b = S.boxes.find((q) => q.id === id); if (!b) return;
+  selectBox(id); const m = $('ctx'); m.textContent = '';
+  const h = document.createElement('div'); h.className = 'h'; h.innerHTML = `<b>#${b.id}</b>${b.name ? ` <b>${esc(b.name)}</b>` : ''} ${CLS_NAME[b.cls] || b.cls} &middot; ${b.turn || '?'} &middot; ${b.x1 - b.x0}&times;${b.y1 - b.y0} px`; m.appendChild(h);
+  const item = (label, key, fn, cls) => { const i = document.createElement('div'); i.className = 'i' + (cls ? ' ' + cls : ''); i.innerHTML = `<span>${label}</span><span class="k">${key}</span>`; i.onclick = () => { hideCtx(); fn(); }; m.appendChild(i); };
+  const sep = () => { const d = document.createElement('div'); d.className = 'sep'; m.appendChild(d); };
+  item(b.name ? `Rename (${b.name})…` : 'Name the letter…', 'F2', () => nameBox(b.id, x, y));
+  item('Open in 3D label editor', 'V', () => l3Open(false));
+  item('Zoom to box', '', () => goToBox(b));
+  sep();
+  for (const [c, k] of [['char', '1'], ['charp', '3'], ['noink', '2']]) item(CLS_NAME[c], k, () => { if (b.cls !== c) setSelBox({ cls: c }); }, b.cls === c ? 'on' : '');
+  sep();
+  item('Delete', 'Del', () => deleteSelected(), 'danger');
+  m.style.display = 'block'; const r = m.getBoundingClientRect();
+  m.style.left = `${Math.max(4, Math.min(x, innerWidth - r.width - 4))}px`; m.style.top = `${Math.max(4, Math.min(y, innerHeight - r.height - 4))}px`;
+}
+// ---- name a letter (right-click > Name the letter, or F2 on the selected box): what the box shows, e.g. 'α', 'αι', 'η?'. Stored as the
+// box's name (box_set, undoable), shown on the strip and in the list, and written into the .twill / .trill box records.
+const GREEK = 'αβγδεζηθικλμνξοπρσςτυφχψω';
+function nameBox(id, x, y) {
+  const b = S.boxes.find((q) => q.id === id); if (!b) return;
+  selectBox(id); const m = $('ctx'); m.textContent = '';
+  const h = document.createElement('div'); h.className = 'h'; h.innerHTML = `<b>#${b.id}</b> &middot; which letter is this?`; m.appendChild(h);
+  const w = document.createElement('div'); w.className = 'nm';
+  const inp = document.createElement('input'); inp.type = 'text'; inp.maxLength = 24; inp.value = b.name || ''; inp.placeholder = 'type, or click a letter'; inp.spellcheck = false;
+  const pal = document.createElement('div'); pal.className = 'pal';
+  for (const c of GREEK + '?') { const k = document.createElement('button'); k.textContent = c; k.title = c === '?' ? 'add ? (uncertain reading)' : `name it ${c}`; k.onclick = () => (c === '?' ? (inp.value = inp.value.replace(/\?$/, '') + '?', inp.focus()) : save(c)); pal.appendChild(k); }
+  const r2 = document.createElement('div'); r2.className = 'row2'; r2.innerHTML = '<span>Enter saves &middot; Esc cancels</span>';
+  const clr = document.createElement('button'); clr.className = 'sb'; clr.textContent = 'Clear'; clr.onclick = () => save('');
+  const ok = document.createElement('button'); ok.className = 'pri'; ok.textContent = 'Save'; ok.onclick = () => save(inp.value);
+  r2.append(clr, ok); w.append(inp, pal, r2); m.appendChild(w);
+  function save(v) { hideCtx(); v = v.trim(); if ((b.name || '') === v) return; post('/api/op', { kind: 'box_set', target: b.id, name: v || null }).then(loadBoxes, loadBoxes); }
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(inp.value); } else if (e.key === 'Escape') { e.preventDefault(); hideCtx(); } e.stopPropagation(); });
+  m.style.display = 'block'; const r = m.getBoundingClientRect();
+  m.style.left = `${Math.max(4, Math.min(x, innerWidth - r.width - 4))}px`; m.style.top = `${Math.max(4, Math.min(y, innerHeight - r.height - 4))}px`;
+  setTimeout(() => { inp.focus(); inp.select(); }, 0);
+}
+document.addEventListener('pointerdown', (e) => { if (!$('ctx').contains(e.target)) hideCtx(); }, true);
+window.addEventListener('blur', hideCtx);
+$('annBody').addEventListener('click', (e) => { const r = e.target.closest('.ar'); if (!r || !r.dataset.id) return; const b = S.boxes.find((q) => q.id === +r.dataset.id); if (b) goToBox(b); });
+$('annBody').addEventListener('contextmenu', (e) => { e.preventDefault(); const r = e.target.closest('.ar'); if (r && r.dataset.id) showCtx(+r.dataset.id, e.clientX, e.clientY); });
+$('annHead').addEventListener('click', () => { $('ann').classList.toggle('min'); document.body.classList.toggle('annmin', $('ann').classList.contains('min')); if (XS.on) setTimeout(xsResize, 0); $('annTog').innerHTML = $('ann').classList.contains('min') ? '&#x25B8;' : '&#x25BE;'; savePrefsSoon(); });
+function addBox(x0, y0, x1, y1) {                        // a new box takes the current cut offset (0 = automatic) and becomes the box being annotated
+  const op = { kind: 'box', cls: S.boxCls, x0, y0, x1, y1 }; if (S.boxCls !== 'noink' && INFO.has_ink) Object.assign(op, cutFields() || {});
+  post('/api/op', op).then((j) => { if (j && j.id) S.curBox = j.id; loadBoxes(); }, () => {});
+}
+function deleteSelected() { if (!S.sel) return; const id = S.sel; S.sel = null; syncCut(); if (L3.open && L3.box && L3.box.id === id) l3Close(); post('/api/op', { kind: 'box_del', target: id }).then(loadBoxes, loadBoxes); }
+function undo() {
+  post('/api/undo').then((j) => {
+    if (!j.undone) { toast('Nothing to undo'); return; }
+    if (j.kind === 'stroke' || j.kind === 'rect') bumpMask(j.bbox); else loadBoxes();
+    redraw();
+  }, () => {});
+}
+
+// ------------------------------------------------------------------------------------------------------------------ input
+function setTool(t) {
+  S.tool = t; document.querySelectorAll('#tools button').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
+  cv.className = `tool-${t}`; updateModeBtn(); redraw();
+}
+function setBrush(r) { S.brush = Math.min(1024, Math.max(2, r)); updateModeBtn(); redraw(); savePrefsSoon(); }
+function updateModeBtn() {
+  const b = $('modeBtn'), g = $('modeGrp');
+  if (S.tool === 'mask') { g.style.display = ''; b.textContent = S.maskMode === 'add' ? `paint · r ${Math.round(S.brush)}` : `erase · r ${Math.round(S.brush)}`; b.classList.toggle('on', S.maskMode === 'remove'); }
+  else if (S.tool === 'box') { g.style.display = ''; b.textContent = S.boxCls === 'char' ? 'character' : S.boxCls === 'charp' ? 'char (partial)' : 'no ink'; b.classList.remove('on'); b.style.color = S.boxCls === 'char' ? getVar('--char') : getVar('--noink'); return; }
+  else g.style.display = 'none';
+  b.style.color = '';
+}
+function setToggle(id, on) { $(id).classList.toggle('on', on); }
+// ---- strip switch (data/viewers.json: [{scroll, label, desc, url}]; old entries {name, url} go under "Other")
+function buildSwitch(VL) {
+  const menu = $('swMenu'), here = (v) => new URL(v.url, location.href).port === location.port;
+  if (menu.parentElement !== document.body) document.body.appendChild(menu);    // out of the fixed top bar's stacking context
+  const cur = VL.find(here) || null, groups = new Map();
+  for (const v of VL) { const g = v.scroll || 'Other'; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(v); }
+  $('swBtn').querySelector('.sc').textContent = cur ? (cur.scroll || 'Strip') : 'Strip';
+  $('swBtn').querySelector('.st').textContent = cur ? (cur.label || cur.name || '') : 'switch';
+  menu.textContent = '';
+  for (const [g, vs] of groups) {
+    const h = document.createElement('div'); h.className = 'g'; h.textContent = g; const tot = document.createElement('span'); h.appendChild(tot); menu.appendChild(h); let sum = 0, pend = vs.length;
+    for (const v of vs) {
+      const a = document.createElement('a'); a.href = v.url; if (here(v)) a.className = 'cur';
+      const ck = document.createElement('span'); ck.className = 'ck'; ck.textContent = here(v) ? '✓' : '';
+      const l = document.createElement('span'); l.className = 'l'; l.textContent = v.label || v.name || v.url;
+      const n = document.createElement('span'); n.className = 'n'; n.textContent = '…';
+      const d = document.createElement('span'); d.className = 'd'; d.textContent = v.desc || '';
+      a.append(ck, l, n, d); menu.appendChild(a);
+      fetch(new URL('/api/summary', v.url), { cache: 'no-store' }).then((r) => r.json()).then((j) => {     // live box count of every strip
+        const parts = []; if (j.by_cls) { if (j.by_cls.char) parts.push(`${j.by_cls.char} complete`); if (j.by_cls.charp) parts.push(`${j.by_cls.charp} partial`); }
+        n.textContent = j.boxes ? `${j.boxes} boxes` : 'no boxes yet'; n.title = parts.join(' · '); sum += j.boxes || 0;
+      }).catch(() => {                                     // not running: in the app the home screen starts it (/open), else it is off
+        if (INFO && INFO.home_url && v.strip) { n.textContent = 'click to open'; a.href = `${INFO.home_url.replace(/\/$/, '')}/open?strip=${encodeURIComponent(v.strip)}`; }
+        else { n.textContent = 'not running'; a.classList.add('off'); }
+      }).finally(() => { if (--pend === 0 && vs.length > 1) tot.textContent = `${sum} boxes`; });
+    }
+  }
+  $('batchgrp').style.display = '';
+}
+function toggleSwitch(on) { const m = $('swMenu'), r = $('swBtn').getBoundingClientRect(); m.style.left = `${Math.max(8, r.left)}px`; m.style.display = on ? 'block' : 'none'; }
+$('swBtn').addEventListener('click', (e) => { e.stopPropagation(); toggleSwitch($('swMenu').style.display !== 'block'); e.currentTarget.blur(); });
+document.addEventListener('pointerdown', (e) => { if (!$('swMenu').contains(e.target) && !$('swBtn').contains(e.target)) toggleSwitch(false); }, true);
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('swMenu').style.display === 'block') { toggleSwitch(false); e.stopPropagation(); } }, true);
+function savePrefs() {
+  try { localStorage.setItem(PREF_KEY, JSON.stringify({ cx: S.cx, cy: S.cy, s: S.s, tool: S.tool, brush: S.brush, showCT: S.showCT, showInk: S.showInk, inkOp: S.inkOp, inkFl: S.inkFl, inkFlDef: INFO.ink_floor, ctLo: S.ctLo, ctHi: S.ctHi, ctDef: [INFO.ct_lo, INFO.ct_hi], boxCls: S.boxCls, strip: INFO.strip, xsOn: !!S.sideOn, xsw: S.xsw, xsh: S.xsh, xsRings: XS.showRings !== false, showLab: !!S.showLab, annMin: $('ann').classList.contains('min') })); } catch (e) {}
+}
+let prefTimer = 0; function savePrefsSoon() { clearTimeout(prefTimer); prefTimer = setTimeout(savePrefs, 400); }
+
+function zoomAt(sx, sy, factor) {
+  const [x, y] = toStrip(sx, sy); S.s *= factor; clampView();
+  const [x2, y2] = toStrip(sx, sy); S.cx += x - x2; S.cy += y - y2; clampView(); redraw(); savePrefsSoon();
+}
+function panBy(dxs, dys) { S.cx -= dxs / S.s; S.cy -= dys / S.s; clampView(); redraw(); savePrefsSoon(); }
+function goToX(x) { S.cx = x; clampView(); redraw(); savePrefsSoon(); }
+function jumpTurn(dir) {
+  const i = turnIndexAt(S.cx), t = INFO.turns;
+  let j = i < 0 ? (dir > 0 ? t.findIndex((u) => u.x0 > S.cx) : t.length - 1 - [...t].reverse().findIndex((u) => u.x0 + u.w < S.cx)) : i + dir;
+  if (j < 0 || j >= t.length) return;
+  goToX(t[j].x0 + t[j].w / 2);
+}
+function fitHeight() { S.s = Math.max(H, 200) / INFO.height * 0.98; S.cy = INFO.height / 2; clampView(); redraw(); savePrefsSoon(); }
+
+cv.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? H : 1, dx = e.deltaX * k, dy = e.deltaY * k;
+  const r = cv.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top;
+  if (S.ctrl && e.ctrlKey && S.tool === 'mask') { setBrush(S.brush * Math.exp(-dy * 0.002)); return; }   // hold Ctrl + wheel: brush size
+  if (e.ctrlKey && !S.ctrl) zoomAt(sx, sy, Math.exp(-dy * 0.01));   // trackpad pinch (ctrlKey without the Ctrl key held)
+  else if (e.shiftKey) panBy(-(dy || dx), 0);                       // mouse wheel -> scroll along the strip
+  else if (Math.abs(dx) > Math.abs(dy)) panBy(-dx, 0);              // trackpad horizontal swipe
+  else zoomAt(sx, sy, Math.exp(-dy * 0.0015));
+}, { passive: false });
+
+function capture(el, id) { try { el.setPointerCapture(id); } catch (err) { /* pointer not active (synthetic events) - drags still work inside the canvas */ } }
+function evPos(e) { const r = cv.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top, [x, y] = toStrip(sx, sy); return { sx, sy, x, y }; }
+function hitBox(x, y) {
+  let best = null, ba = Infinity;
+  for (const b of S.boxes) if (x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1) { const a = (b.x1 - b.x0) * (b.y1 - b.y0); if (a < ba) { ba = a; best = b; } }
+  return best;
+}
+function edgeHit(b, sx, sy) {                          // which edges of box b are within 6 screen px of (sx, sy)
+  const [x, y, w, h] = boxRect(b), m = 6;
+  if (sx < x - m || sx > x + w + m || sy < y - m || sy > y + h + m) return null;
+  const e = { l: Math.abs(sx - x) <= m, r: Math.abs(sx - (x + w)) <= m, t: Math.abs(sy - y) <= m, b: Math.abs(sy - (y + h)) <= m };
+  if (e.l && e.r) { e.l = sx < x + w / 2; e.r = !e.l; } if (e.t && e.b) { e.t = sy < y + h / 2; e.b = !e.t; }
+  return e.l || e.r || e.t || e.b ? e : null;
+}
+function edgeCursor(e) { if (!e) return ''; if ((e.l && e.t) || (e.r && e.b)) return 'nwse-resize'; if ((e.r && e.t) || (e.l && e.b)) return 'nesw-resize'; return e.l || e.r ? 'ew-resize' : 'ns-resize'; }
+cv.addEventListener('pointerdown', (e) => {
+  if (!INFO || S.drag) return;
+  if ((e.ctrlKey || e.metaKey) && e.button === 0) { const q = evPos(e); if (XS.avail) probeStrip(q.x, q.y); else if (XS.info && XS.info.pullable) toast(`z slices are not downloaded yet: File > Pull z slices (about ${XS.info.pull_mb} MB from the public scan)`); else toast('no cross-section data loaded'); return; }
+  const p = evPos(e); capture(cv, e.pointerId);
+  const panning = e.button === 1 || (e.button === 0 && (S.space || S.tool === 'pan'));
+  if (panning) { S.drag = { kind: 'pan', lx: p.sx, ly: p.sy, id: e.pointerId }; cv.classList.add('pan-active'); return; }
+  if (e.button !== 0) return;
+  if (S.tool === 'mask') {
+    if (e.shiftKey) S.drag = { kind: 'mrect', x0: p.x, y0: p.y, x1: p.x, y1: p.y, id: e.pointerId };
+    else { S.drag = { kind: 'stroke', pts: [[p.x, p.y]], id: e.pointerId, r: S.brush, mode: S.maskMode }; pending.push(S.drag.preview = { kind: 'stroke', mode: S.maskMode, r: S.brush, pts: S.drag.pts }); }
+  } else if (S.tool === 'box') {
+    const sb = selBox(), eh = sb && edgeHit(sb, p.sx, p.sy);
+    if (eh) S.drag = { kind: 'resize', box: sb, e: eh, o: { x0: sb.x0, y0: sb.y0, x1: sb.x1, y1: sb.y1 }, id: e.pointerId };
+    else S.drag = { kind: 'box', x0: p.x, y0: p.y, x1: p.x, y1: p.y, sx0: p.sx, sy0: p.sy, id: e.pointerId };
+  }
+  redraw();
+});
+cv.addEventListener('pointermove', (e) => {
+  const p = evPos(e); S.mouse = p; const d = S.drag;
+  if (d && d.id === e.pointerId) {
+    if (d.kind === 'pan') { panBy(p.sx - d.lx, p.sy - d.ly); d.lx = p.sx; d.ly = p.sy; }
+    else if (d.kind === 'stroke') { const q = d.pts[d.pts.length - 1]; if (Math.hypot(p.x - q[0], p.y - q[1]) * S.s >= 2) d.pts.push([p.x, p.y]); }
+    else if (d.kind === 'resize') {
+      const b = d.box, x = Math.round(p.x), y = Math.round(p.y);
+      if (d.e.l) b.x0 = Math.min(x, b.x1 - 2); if (d.e.r) b.x1 = Math.max(x, b.x0 + 2); if (d.e.t) b.y0 = Math.min(y, b.y1 - 2); if (d.e.b) b.y1 = Math.max(y, b.y0 + 2);
+    }
+    else { d.x1 = p.x; d.y1 = p.y; }
+  } else if (S.tool === 'box' && !S.space) { const sb = selBox(); cv.style.cursor = (sb && edgeCursor(edgeHit(sb, p.sx, p.sy))) || ''; }
+  redraw();
+});
+function endDrag(e, cancel) {
+  const d = S.drag; if (!d || (e && d.id !== e.pointerId)) return;
+  S.drag = null; cv.classList.remove('pan-active');
+  if (d.kind === 'stroke') {
+    pending.splice(pending.indexOf(d.preview), 1);
+    if (!cancel) sendMask({ kind: 'stroke', mode: d.mode, r: d.r, pts: d.pts.map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10]) });
+  } else if (d.kind === 'mrect') {
+    if (!cancel && Math.abs(d.x1 - d.x0) * S.s > 3 && Math.abs(d.y1 - d.y0) * S.s > 3)
+      sendMask({ kind: 'rect', mode: S.maskMode, x0: Math.min(d.x0, d.x1), y0: Math.min(d.y0, d.y1), x1: Math.max(d.x0, d.x1), y1: Math.max(d.y0, d.y1) });
+  } else if (d.kind === 'resize') {
+    const b = d.box, o = d.o;
+    if (cancel || (b.x0 === o.x0 && b.y0 === o.y0 && b.x1 === o.x1 && b.y1 === o.y1)) Object.assign(b, o);
+    else post('/api/op', { kind: 'box_set', target: b.id, x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 }).then(loadBoxes, () => { Object.assign(b, o); loadBoxes(); });
+  } else if (d.kind === 'box' && !cancel) {
+    const big = Math.abs(d.x1 - d.x0) * S.s > 5 && Math.abs(d.y1 - d.y0) * S.s > 5;
+    if (big) addBox(Math.round(Math.min(d.x0, d.x1)), Math.round(Math.min(d.y0, d.y1)), Math.round(Math.max(d.x0, d.x1)), Math.round(Math.max(d.y0, d.y1)));
+    else { const b = hitBox(d.x0, d.y0); selectBox(b ? b.id : null); }
+  }
+  redraw();
+}
+cv.addEventListener('pointerup', (e) => endDrag(e, false));
+cv.addEventListener('pointercancel', (e) => endDrag(e, true));
+cv.addEventListener('pointerleave', () => { S.mouse = null; redraw(); });
+cv.addEventListener('contextmenu', (e) => {                 // right-click a box: its menu
+  e.preventDefault(); if (!INFO) return; const p = evPos(e), b = hitBox(p.x, p.y);
+  if (b) showCtx(b.id, e.clientX, e.clientY); else hideCtx();
+});
+
+let miniDrag = false;
+function miniJump(e) { const r = mini.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * INFO.width; goToX(x); }
+mini.addEventListener('pointerdown', (e) => { if (!INFO) return; miniDrag = true; capture(mini, e.pointerId); miniJump(e); });
+mini.addEventListener('pointermove', (e) => { if (miniDrag) miniJump(e); });
+mini.addEventListener('pointerup', () => (miniDrag = false));
+mini.addEventListener('pointercancel', () => (miniDrag = false));
+mini.addEventListener('wheel', (e) => { e.preventDefault(); const k = e.deltaMode === 1 ? 16 : 1; panBy(-(e.deltaY || e.deltaX) * k * 3, 0); }, { passive: false });
+
+window.addEventListener('keydown', (e) => {
+  if ($('modal').classList.contains('show')) { if (e.key === 'Escape') { closeModal(); e.preventDefault(); } return; }
+  if (menuOpen && e.key === 'Escape') { showMenu(null); e.preventDefault(); return; }
+  if (!INFO || e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  const k = e.key;
+  if ((e.ctrlKey || e.metaKey) && (k === 'o' || k === 'O')) { e.preventDefault(); if (e.shiftKey) openFolder(); else openImport(); return; }
+  if (L3.open) {                                         // the label editor takes no strip keys: Esc closes, 1 / 3 / 2 class, brush keys
+    if (k === 'Escape') { l3Close(); e.preventDefault(); }
+    else if ((e.ctrlKey || e.metaKey) && (k === 'z' || k === 'Z')) { e.preventDefault(); if (!e.shiftKey) l3Undo(); }
+    else if (e.ctrlKey || e.metaKey || e.altKey) return;
+    else if (k === '1' || k === '2' || k === '3') { const c = k === '1' ? 'char' : k === '2' ? 'noink' : 'charp', b = L3.box && S.boxes.find((q) => q.id === L3.box.id); if (b && b.cls !== c) l3Edit({ cls: c }); e.preventDefault(); }
+    else {
+      const m = { r: 'orbit', i: 'ink', n: 'bg', e: 'erase' }[k.toLowerCase()];
+      if (m) { l3SetTool(m); e.preventDefault(); }
+      else if (k === '[') { l3SetBrush(L3.brush / 1.25); e.preventDefault(); }
+      else if (k === ']') { l3SetBrush(L3.brush * 1.25); e.preventDefault(); }
+      else if (k === 'Enter') { l3Recalc(); e.preventDefault(); }
+    }
+    return;
+  }
+  if (k === 'Control') { S.ctrl = true; return; }
+  if ((e.ctrlKey || e.metaKey) && (k === 'z' || k === 'Z')) { e.preventDefault(); if (!e.shiftKey) undo(); return; }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (k === ' ') { if (!S.space) { S.space = true; cv.style.cursor = 'grab'; } e.preventDefault(); return; }
+  const step = W * 0.8 / S.s;
+  switch (k) {
+    case 'h': case 'H': setTool('pan'); break;
+    case 'm': case 'M': setTool('mask'); break;
+    case 'b': case 'B': setTool('box'); break;
+    case 'x': case 'X': S.maskMode = S.maskMode === 'add' ? 'remove' : 'add'; updateModeBtn(); break;
+    case '1': case '2': case '3': {                    // with a box selected: change its class; else the class of the next box
+      const c = k === '1' ? 'char' : k === '2' ? 'noink' : 'charp';
+      if (selBox()) { if (selBox().cls !== c) setSelBox({ cls: c }); } else { S.boxCls = c; updateModeBtn(); }
+      break;
+    }
+    case 'p': case 'P': S.showLab = !S.showLab; setToggle('labBtn', S.showLab); break;
+    case 'F2': { const b = selBox(); if (b) { const [bx, by] = toScreen(b.x1, b.y0), r = cv.getBoundingClientRect(); nameBox(b.id, r.left + bx + 8, r.top + by); } else toast('Select a box first (Box tool, click it)'); break; }
+    case 'v': case 'V': l3Open(false); break;
+    case 'n': case 'N': $('annHead').click(); break;
+    case '[': setBrush(S.brush / 1.25); break;
+    case ']': setBrush(S.brush * 1.25); break;
+    case 'c': case 'C': S.showCT = !S.showCT; setToggle('ctBtn', S.showCT); break;
+    case 'i': case 'I': if (INFO.has_ink) { S.showInk = !S.showInk; setToggle('inkBtn', S.showInk); } break;
+    case 'a': case 'A': case 'ArrowLeft': goToX(S.cx - step); break;
+    case 'd': case 'D': case 'ArrowRight': goToX(S.cx + step); break;
+    case ',': case '<': jumpTurn(-1); break;
+    case '.': case '>': jumpTurn(1); break;
+    case 'Home': goToX(0); break;
+    case 'End': goToX(INFO.width); break;
+    case 'f': case 'F': fitHeight(); break;
+    case 'z': case 'Z': setXsOn(!S.sideOn); break;
+    case 'r': case 'R': xsToggle('showRings'); break;
+    case '+': case '=': zoomAt(W / 2, H / 2, 1.5); break;
+    case '-': case '_': zoomAt(W / 2, H / 2, 1 / 1.5); break;
+    case 'Delete': case 'Backspace': deleteSelected(); break;
+    case 'Escape': hideCtx(); if (S.drag) endDrag(null, true); selectBox(null); $('help').classList.remove('show'); break;
+    case '?': $('help').classList.toggle('show'); break;
+    default: return;
+  }
+  e.preventDefault(); savePrefsSoon(); redraw();
+});
+window.addEventListener('keyup', (e) => { if (e.key === ' ') { S.space = false; cv.style.cursor = ''; } if (e.key === 'Control') S.ctrl = false; });
+window.addEventListener('blur', () => { S.space = false; S.ctrl = false; if (S.drag) endDrag(null, true); });
+
+document.querySelectorAll('#tools button').forEach((b) => b.addEventListener('click', () => { setTool(b.dataset.tool); savePrefsSoon(); b.blur(); }));
+$('modeBtn').addEventListener('click', (e) => {
+  if (S.tool === 'mask') S.maskMode = S.maskMode === 'add' ? 'remove' : 'add'; else if (S.tool === 'box') S.boxCls = S.boxCls === 'char' ? 'charp' : S.boxCls === 'charp' ? 'noink' : 'char';
+  updateModeBtn(); savePrefsSoon(); e.currentTarget.blur(); redraw();
+});
+$('ctBtn').addEventListener('click', (e) => { S.showCT = !S.showCT; setToggle('ctBtn', S.showCT); e.currentTarget.blur(); savePrefsSoon(); redraw(); });
+$('inkBtn').addEventListener('click', (e) => { S.showInk = !S.showInk; setToggle('inkBtn', S.showInk); e.currentTarget.blur(); savePrefsSoon(); redraw(); });
+$('inkOp').addEventListener('input', (e) => { S.inkOp = e.target.value / 100; savePrefsSoon(); redraw(); });
+function xsToggle(k) { XS[k] = XS[k] === false; xsSyncBtns(); xsDraw(); savePrefsSoon(); }
+function xsSyncBtns() { setToggle('xsR', XS.showRings !== false); }
+[['xsR', 'showRings']].forEach(([id, k]) => $(id).addEventListener('click', (e) => { xsToggle(k); e.currentTarget.blur(); }));
+function ctChanged() {
+  let lo = +$('ctLo').value, hi = +$('ctHi').value; if (hi <= lo) { hi = Math.min(255, lo + 1); lo = Math.min(lo, hi - 1); $('ctHi').value = hi; $('ctLo').value = lo; }
+  S.ctLo = lo; S.ctHi = hi; loadMini(); savePrefsSoon(); redraw();
+}
+$('ctLo').addEventListener('change', ctChanged); $('ctHi').addEventListener('change', ctChanged);
+['inkOp', 'ctLo', 'ctHi'].forEach((id) => $(id).addEventListener('pointerup', (e) => e.target.blur()));
+window.addEventListener('beforeunload', (e) => { savePrefs(); if (opsPending > 0) { e.preventDefault(); e.returnValue = ''; } });
+
+// ------------------------------------------------------------------------------------------------------------------ 3D label view
+// V on a selected box: the server computes its 3D label (labels3d.py; cached) and sends one entry per labelled pixel column (every
+// stride-th pixel): surface point P, outward normal N, turn px u v, start (verso face) / end depth, class. Each column is drawn as a lit
+// box: flattened frame = (u, -v, depth x exaggeration); true 3D = scan voxels turned so the box's mean normal points at you.
+const L3 = { open: false, enabled: true, box: null, data: null, frame: 'flat', ex: 4, inkOnly: false, T: null, R: null, scene: null, cam: null, ctl: null, mesh: null, check: null, raf: 0, req: 0 };
+async function l3Init() {
+  if (L3.T) return;
+  let THREE, OC;
+  try { THREE = await import('three'); OC = (await import('three/addons/controls/OrbitControls.js')).OrbitControls; }
+  catch (e) { throw new Error(`could not load three.js (static/three: ${e.message})`); }
+  L3.T = THREE; const c = $('l3dc');
+  L3.R = new THREE.WebGLRenderer({ canvas: c, antialias: true }); L3.R.setPixelRatio(window.devicePixelRatio || 1); L3.R.setClearColor(0x0b0c0e);
+  L3.scene = new THREE.Scene(); L3.cam = new THREE.PerspectiveCamera(38, 1, 0.5, 1e6);
+  L3.scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+  const dl = new THREE.DirectionalLight(0xffffff, 0.85); dl.position.set(0.35, 0.55, 1); L3.scene.add(dl);
+  const dl2 = new THREE.DirectionalLight(0xffffff, 0.25); dl2.position.set(-0.6, -0.3, 0.4); L3.scene.add(dl2);
+  L3.ctl = new OC(L3.cam, c); L3.ctl.enableDamping = true; L3.ctl.dampingFactor = 0.12; l3SetTool(L3.tool);
+  new ResizeObserver(l3Size).observe(c);
+}
+function l3Size() { const c = $('l3dc'), w = c.clientWidth, h = c.clientHeight; if (!L3.R || !w || !h) return; L3.R.setSize(w, h, false); L3.cam.aspect = w / h; L3.cam.updateProjectionMatrix(); }
+function l3Loop() { if (!L3.open) { L3.raf = 0; return; } L3.ctl.update(); L3.R.render(L3.scene, L3.cam); L3.raf = requestAnimationFrame(l3Loop); }
+function l3Build(resetCam) {
+  const THREE = L3.T, d = L3.data, n = d.n, flat = L3.frame === 'flat', ex = L3.ex;
+  if (L3.mesh) { L3.scene.remove(L3.mesh); L3.mesh.geometry.dispose(); L3.mesh.material.dispose(); L3.mesh = null; }
+  const idx = []; for (let i = 0; i < n; i++) if (L3.inkOnly ? d.cls[i] === 1 : (L3.surf || d.cls[i] !== 2)) idx.push(i);
+  L3.idx = idx;
+  if (!idx.length) { $('l3dMsg').textContent = 'nothing to show'; return; }
+  let cu = 0, cv = 0, cx = 0, cy = 0, cz = 0;
+  for (let i = 0; i < n; i++) { cu += d.uv[2 * i]; cv += d.uv[2 * i + 1]; cx += d.P[3 * i]; cy += d.P[3 * i + 1]; cz += d.P[3 * i + 2]; }
+  cu /= n; cv /= n; cx /= n; cy /= n; cz /= n;
+  const nz = new THREE.Vector3(...d.nrm), up = new THREE.Vector3(...d.up), xa = new THREE.Vector3().crossVectors(up, nz).normalize();
+  const G = new THREE.Matrix4().makeBasis(xa, up, nz).transpose();          // world -> view frame (rows xa, up, n)
+  const geo = new THREE.BoxGeometry(1, 1, 1), mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  const mesh = new THREE.InstancedMesh(geo, mat, idx.length), M = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pos = new THREE.Vector3();
+  const nv = new THREE.Vector3(), e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), B = new THREE.Matrix4(), Y = new THREE.Vector3(0, 1, 0);
+  const cInk = new THREE.Color(0xff2a3d), cBg = new THREE.Color(0x29db78), cNone = new THREE.Color(0x4a5058), st = d.stride;
+  let zmax = -Infinity, zmin = Infinity, R = 0;
+  idx.forEach((i, k) => {
+    const f = d.fe[2 * i], e = d.fe[2 * i + 1], len = Math.max(0.25, e - f) * ex, mid = (f + e) / 2 * ex;
+    if (flat) {
+      pos.set(d.uv[2 * i] - cu, -(d.uv[2 * i + 1] - cv), mid); q.identity(); sc.set(st, st, len);
+    } else {
+      nv.set(d.N[3 * i], d.N[3 * i + 1], d.N[3 * i + 2]).applyMatrix4(G).normalize();
+      pos.set(d.P[3 * i] - cx, d.P[3 * i + 1] - cy, d.P[3 * i + 2] - cz).applyMatrix4(G).addScaledVector(nv, mid);
+      e1.crossVectors(Y, nv).normalize(); e2.crossVectors(nv, e1); B.makeBasis(e1, e2, nv); q.setFromRotationMatrix(B); sc.set(st, st, len);
+    }
+    M.compose(pos, q, sc); mesh.setMatrixAt(k, M); mesh.setColorAt(k, d.cls[i] === 1 ? cInk : d.cls[i] === 0 ? cBg : cNone);
+    zmax = Math.max(zmax, pos.z); zmin = Math.min(zmin, pos.z); R = Math.max(R, Math.hypot(pos.x, pos.y));
+  });
+  mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  L3.scene.add(mesh); L3.mesh = mesh;
+  if (resetCam) {
+    const zc = (zmax + zmin) / 2; L3.ctl.target.set(0, 0, zc);
+    L3.cam.position.set(0, -1.25 * R, zc + 1.9 * R); L3.cam.up.set(0, 1, 0); L3.cam.near = Math.max(0.1, R / 500); L3.cam.far = R * 50; L3.cam.updateProjectionMatrix();
+  }
+  l3Size();
+}
+// ---- label brush (12-19): paint ink / non-ink / erase on the label columns; each drag = one 'lstroke' edit (strip px, undoable, in the
+// edit log; it changes the 2D labels and the export too). Recalculate rebuilds the 3D label (CT is cached: ~1 s).
+Object.assign(L3, { tool: 'orbit', brush: 6, dirty: false, surf: true, pt: null, idx: [] });
+function l3SetTool(t) {
+  L3.tool = t; document.querySelectorAll('[data-l3t]').forEach((b) => b.classList.toggle('on', b.dataset.l3t === t));
+  $('l3dc').classList.toggle('paint', t !== 'orbit');
+  if (L3.ctl && L3.T) { const M = L3.T.MOUSE; L3.ctl.mouseButtons = t === 'orbit' ? { LEFT: M.ROTATE, MIDDLE: M.DOLLY, RIGHT: M.PAN } : { LEFT: -1, MIDDLE: M.DOLLY, RIGHT: M.ROTATE }; }
+  if (t !== 'orbit' && !L3.surf) { L3.surf = true; setToggle('l3dSurf', true); if (L3.data && L3.T) l3Build(false); }
+  if (t === 'orbit') $('l3dCur').style.display = 'none';
+}
+function l3SetBrush(r) { L3.brush = Math.max(1, Math.min(64, Math.round(r))); $('l3dBr').value = L3.brush; $('l3dBrV').textContent = L3.brush; }
+function l3Dirty(on) { L3.dirty = on; $('l3dRe').classList.toggle('dirty', on); }
+function l3Recalc() { l3Dirty(false); l3Open(true, true); }
+function l3Turn() { const b = (L3.box && S.boxes.find((q) => q.id === L3.box.id)) || L3.box; return b && INFO.turns.find((t) => t.turn === b.turn); }
+function l3Hit(e) {                                         // the label column under the pointer: { i: column, p: world point } or null
+  if (!L3.mesh || !L3.T || !L3.mesh.visible) return null;
+  const r = $('l3dc').getBoundingClientRect(), T3 = L3.T;
+  L3.ray = L3.ray || new T3.Raycaster(); L3.ndc = L3.ndc || new T3.Vector2();
+  L3.ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  L3.ray.setFromCamera(L3.ndc, L3.cam); const h = L3.ray.intersectObject(L3.mesh, false)[0];
+  return h && h.instanceId != null ? { i: L3.idx[h.instanceId], p: h.point } : null;
+}
+function l3Cursor(e, hit) {                                 // brush outline: the brush radius (px = voxels) projected at the hit point
+  const el = $('l3dCur'); if (L3.tool === 'orbit' || !hit) { el.style.display = 'none'; return; }
+  const r = $('l3dc').getBoundingClientRect(), right = new L3.T.Vector3().setFromMatrixColumn(L3.cam.matrixWorld, 0).normalize();
+  const a = hit.p.clone().project(L3.cam), b = hit.p.clone().addScaledVector(right, L3.brush * (L3.frame === 'flat' ? 1 : 1)).project(L3.cam);
+  const rad = Math.max(3, Math.hypot((b.x - a.x) * r.width / 2, (b.y - a.y) * r.height / 2));
+  el.style.display = 'block'; el.style.left = `${e.clientX - r.left}px`; el.style.top = `${e.clientY - r.top}px`; el.style.width = el.style.height = `${2 * rad}px`;
+  el.style.borderColor = L3.tool === 'ink' ? '#ff4d5e' : L3.tool === 'bg' ? '#3be08a' : '#ffffff';
+}
+function l3PaintAt(i, prev) {                               // recolour the columns within the brush along prev -> column i (turn px); returns its strip px
+  const d = L3.data, u0 = d.uv[2 * i], v0 = d.uv[2 * i + 1], r2 = L3.brush * L3.brush, a = prev || [u0, v0], du_ = u0 - a[0], dv_ = v0 - a[1], L2 = du_ * du_ + dv_ * dv_;
+  const col = new L3.T.Color(L3.tool === 'ink' ? 0xff2a3d : L3.tool === 'bg' ? 0x29db78 : 0x4a5058);
+  L3.idx.forEach((j, k) => {                                // distance to the segment (capsule), as the server rasterises the stroke
+    const pu = d.uv[2 * j] - a[0], pv = d.uv[2 * j + 1] - a[1], t = L2 ? Math.max(0, Math.min(1, (pu * du_ + pv * dv_) / L2)) : 0, eu = pu - t * du_, ev = pv - t * dv_;
+    if (eu * eu + ev * ev <= r2) L3.mesh.setColorAt(k, col);
+  });
+  L3.lastUv = [u0, v0];
+  if (L3.mesh.instanceColor) L3.mesh.instanceColor.needsUpdate = true;
+  const t = l3Turn(); if (!t) return null;
+  return [t.flipped ? t.x0 + t.w - 1 - u0 : t.x0 + u0, t.y0 + v0];
+}
+function l3Down(e) {
+  if (L3.tool === 'orbit' || e.button !== 0 || !L3.data) return;
+  const h = l3Hit(e); if (!h) return;
+  e.preventDefault(); capture($('l3dc'), e.pointerId);
+  const q = l3PaintAt(h.i, null); L3.pt = { id: e.pointerId, mode: L3.tool, r: L3.brush, pts: q ? [q] : [] };
+}
+let l3MoveRaf = 0, l3LastEv = null;
+function l3Move(e) {                                         // one raycast per animation frame
+  l3LastEv = e; if (l3MoveRaf) return;
+  l3MoveRaf = requestAnimationFrame(() => {
+    l3MoveRaf = 0; const ev = l3LastEv; if (L3.tool === 'orbit' && !L3.pt) return;
+    const h = l3Hit(ev); l3Cursor(ev, h);
+    if (L3.pt && h && ev.pointerId === L3.pt.id) {
+      const q = l3PaintAt(h.i, L3.lastUv), last = L3.pt.pts[L3.pt.pts.length - 1];
+      if (q && (!last || Math.hypot(q[0] - last[0], q[1] - last[1]) >= Math.max(1, L3.pt.r / 3))) L3.pt.pts.push(q);
+    }
+  });
+}
+function l3Up(e) {
+  const st = L3.pt; if (!st || e.pointerId !== st.id) return; L3.pt = null;
+  if (!st.pts.length) return;
+  post('/api/op', { kind: 'lstroke', mode: st.mode, r: st.r, pts: st.pts.map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10]) })
+    .then(() => { l3Dirty(true); loadBoxes(); }, () => { if (L3.data && L3.T) l3Build(false); });
+}
+function l3Undo() {
+  post('/api/undo').then((j) => { if (!j.undone) { toast('Nothing to undo'); return; } if (j.kind === 'stroke' || j.kind === 'rect') bumpMask(j.bbox); loadBoxes().then(() => { if (L3.open) l3Recalc(); }); }, () => {});
+}
+function l3Info(st, cached) {
+  const f = (o) => (o ? `${o.p50 > 0 ? '+' : ''}${o.p50}` : '-'), mc = st.mapping_check || {};
+  const nb = S.boxes.find((q) => q.id === st.box.id);
+  $('l3dInfo').innerHTML = `<b>box ${st.box.id}</b>${nb && nb.name ? ` <b style="font-size:14px">${esc(nb.name)}</b>` : ''} ${st.box.cls === 'char' ? 'complete' : st.box.cls === 'charp' ? 'partial' : 'no ink'} · <b>${st.turn}</b> · ` +
+    (st.box.src === 'labels' ? 'from imported labels' : `cut ${st.cut ?? '-'}${st.cut_source === 'auto' ? ' auto' : ''}`) + (st.box.paint ? ` · <b>${st.box.paint}</b> brush stroke${st.box.paint > 1 ? 's' : ''}` : '') +
+    ` · ink <b>${fmt(st.px_ink)}</b> px &rarr; ${fmt(st.vox_ink || 0)} vox · background <b>${fmt(st.px_bg)}</b> px &rarr; ${fmt(st.vox_bg || 0)} vox` +
+    (st.face ? ` · start ${f(st.face)} · ink top ${f(st.ink_height)} vox` : '') + (mc.best_shift_px ? ` · mesh/strip check: best shift ${mc.best_shift_px.join(',')} px, r ${mc.corr_best}` : '') + (cached ? ' · cached' : '');
+}
+async function l3Open(force, keepCam) {
+  const b = selBox();
+  if (!b) { toast('Select a box first (Box tool B, click the box)'); return; }
+  if (!L3.enabled) { toast('No flattened meshes for this strip: 3D labels unavailable'); return; }
+  const id = ++L3.req; L3.open = true; L3.box = b; $('l3d').classList.add('show'); l3SyncEdit();
+  $('l3dMsg').textContent = `Computing the 3D label of box ${b.id}… (CT from S3 the first time: about 20-40 s)`; $('l3dInfo').textContent = '';
+  if (L3.mesh) { L3.mesh.visible = false; }
+  try {
+    const r = await fetch(`/api/label3d?box=${b.id}${force ? '&force=1' : ''}`), j = await r.json();
+    if (!r.ok || j.error) throw new Error(j.error || `HTTP ${r.status}`);
+    if (id !== L3.req || !L3.open) return;
+    L3.check = j.check; l3Info(j.stats, j.cached);
+    if (!j.pts) { $('l3dMsg').textContent = j.stats.note || 'nothing labelled in this box'; if (L3.mesh) L3.mesh.visible = false; l3Dirty(false); return; }
+    const buf = await (await fetch(j.pts)).arrayBuffer(); if (id !== L3.req || !L3.open) return;
+    const hd = new Int32Array(buf, 0, 2), n = hd[0], h6 = new Float32Array(buf, 8, 6); let o = 32;
+    const take = (k) => { const a = new Float32Array(buf, o, n * k); o += n * k * 4; return a; };
+    L3.data = { n, stride: hd[1], nrm: [h6[0], h6[1], h6[2]], up: [h6[3], h6[4], h6[5]], P: take(3), N: take(3), uv: take(2), fe: take(2) };
+    L3.data.cls = new Uint8Array(buf, o, n);
+    await l3Init(); if (id !== L3.req || !L3.open) return;
+    $('l3dMsg').textContent = ''; l3Build(!keepCam || !L3.mesh); if (!L3.raf) l3Loop(); l3Dirty(false);
+  } catch (e) { if (id === L3.req) $('l3dMsg').textContent = `3D label failed: ${e.message}`; }
+}
+function l3Close() { L3.open = false; L3.req++; $('l3d').classList.remove('show'); }
+async function l3SyncEdit() {                            // class buttons and cut slider of the editor = the box's current state
+  if (!L3.open || !L3.box) return; const b = S.boxes.find((q) => q.id === L3.box.id); if (!b) return;
+  document.querySelectorAll('[data-l3c]').forEach((x) => x.classList.toggle('on', x.dataset.l3c === b.cls));
+  $('l3dSrc').style.display = INFO.has_labels ? '' : 'none'; $('l3dSrc').value = b.src || 'cut'; $('l3dSrc').disabled = b.cls === 'noink';
+  const on = b.cls !== 'noink' && INFO.has_ink && (b.src || 'cut') === 'cut'; $('l3dCut').disabled = !on; $('l3dCutAuto').disabled = !on;
+  $('l3dCutL').style.opacity = on ? '' : '0.45';
+  if (!on) { $('l3dCutV').textContent = '-'; return; }
+  try { const j = await (await fetch(`/api/boxcut?box=${b.id}`)).json(); $('l3dCut').value = j.used; $('l3dCutV').textContent = `${j.used}${j.cut == null ? ' auto' : ''}`; } catch (e) {}
+}
+function l3Edit(fields) {                                 // change the box from the editor, then recompute its 3D label (same camera)
+  if (!L3.box) return; if (S.sel !== L3.box.id) selectBox(L3.box.id);
+  $('l3dMsg').textContent = 'Updating…'; setSelBox(fields).then(() => { if (L3.open) l3Open(false, true); });
+}
+document.querySelectorAll('[data-l3c]').forEach((x) => x.addEventListener('click', (e) => { const b = L3.box && S.boxes.find((q) => q.id === L3.box.id); if (b && b.cls !== x.dataset.l3c) l3Edit({ cls: x.dataset.l3c }); e.currentTarget.blur(); }));
+$('l3dCut').addEventListener('input', (e) => { $('l3dCutV').textContent = e.target.value; });
+$('l3dCut').addEventListener('change', (e) => { l3Edit({ cut: +e.target.value }); e.target.blur(); });
+$('l3dCutAuto').addEventListener('click', (e) => { const b = L3.box && S.boxes.find((q) => q.id === L3.box.id); if (b && b.cut != null) l3Edit({ cut: null }); e.currentTarget.blur(); });
+function l3Frame(fr) { L3.frame = fr; L3.ex = fr === 'flat' ? 4 : 1; $('l3dEx').value = L3.ex; $('l3dExV').textContent = L3.ex; setToggle('l3dFlat', fr === 'flat'); setToggle('l3dWorld', fr !== 'flat'); if (L3.data && L3.T) l3Build(true); }
+$('l3dFlat').addEventListener('click', (e) => { l3Frame('flat'); e.currentTarget.blur(); });
+$('l3dWorld').addEventListener('click', (e) => { l3Frame('world'); e.currentTarget.blur(); });
+$('l3dEx').addEventListener('input', (e) => { L3.ex = +e.target.value; $('l3dExV').textContent = L3.ex; if (L3.data && L3.T) l3Build(false); });
+$('l3dEx').addEventListener('pointerup', (e) => e.target.blur());
+$('l3dInk').addEventListener('click', (e) => { L3.inkOnly = !L3.inkOnly; setToggle('l3dInk', L3.inkOnly); if (L3.data && L3.T) l3Build(false); e.currentTarget.blur(); });
+$('l3dSec').addEventListener('click', (e) => { if (L3.check) window.open(L3.check, '_blank'); else toast('no sections image for this box'); e.currentTarget.blur(); });
+$('l3dRe').addEventListener('click', (e) => { l3Recalc(); e.currentTarget.blur(); });
+$('l3dSrc').addEventListener('change', (e) => { l3Edit({ src: e.target.value }); e.target.blur(); });
+$('l3dSurf').addEventListener('click', (e) => { L3.surf = !L3.surf; setToggle('l3dSurf', L3.surf); if (L3.data && L3.T) l3Build(false); e.currentTarget.blur(); });
+document.querySelectorAll('[data-l3t]').forEach((b) => b.addEventListener('click', (e) => { l3SetTool(b.dataset.l3t); e.currentTarget.blur(); }));
+$('l3dBr').addEventListener('input', (e) => l3SetBrush(+e.target.value));
+$('l3dBr').addEventListener('pointerup', (e) => e.target.blur());
+$('l3dc').addEventListener('pointerdown', l3Down);
+$('l3dc').addEventListener('pointermove', l3Move);
+$('l3dc').addEventListener('pointerup', l3Up);
+$('l3dc').addEventListener('pointercancel', l3Up);
+$('l3dc').addEventListener('pointerleave', () => { $('l3dCur').style.display = 'none'; });
+$('l3dBody').addEventListener('wheel', (e) => {             // Ctrl+wheel = brush size while a brush is active (not zoom)
+  if (!e.ctrlKey || L3.tool === 'orbit') return; e.preventDefault(); e.stopPropagation(); l3SetBrush(L3.brush * Math.exp(-e.deltaY * 0.003));
+}, { capture: true, passive: false });
+$('l3dX').addEventListener('click', l3Close);
+$('labBtn').addEventListener('click', (e) => { S.showLab = !S.showLab; setToggle('labBtn', S.showLab); e.currentTarget.blur(); savePrefsSoon(); redraw(); });
+$('cut').addEventListener('input', (e) => { $('cutV').textContent = fmtOff(+e.target.value); });
+$('cut').addEventListener('change', (e) => { setCutOff(+e.target.value); e.target.blur(); });
+$('cutAuto').addEventListener('click', (e) => { if (S.cutOff !== 0 || S.cutBase !== 'auto') setCutBase('auto'); e.currentTarget.blur(); });
+$('cutInk').addEventListener('click', (e) => { if (S.cutOff !== 0 || S.cutBase !== 'ink') setCutBase('ink'); e.currentTarget.blur(); });
+$('inkFl').addEventListener('input', (e) => { $('inkFlV').textContent = e.target.value; });
+$('inkFl').addEventListener('change', (e) => {            // new display cutoff: redraw the ink; with 'match ink' the box being annotated follows it
+  S.inkFl = +e.target.value; $('inkFlV').textContent = S.inkFl; savePrefsSoon(); loadMini(); redraw(); e.target.blur();
+  if (S.cutBase === 'ink') applyCur(); else syncCut();
+});
+$('inkFlL').addEventListener('dblclick', () => { $('inkFl').value = INFO.ink_floor; $('inkFl').dispatchEvent(new Event('change')); });
+async function exportLabels() {
+  if (!L3.enabled) { toast('No meshes or scan URL for this dataset: only the 2D .twill can be exported'); return; }
+  try { const j = await post('/api/export_labels', {}); toast(`Export started: ${j.total} boxes (3D labels; the first ones read CT, ~20-40 s each)`, true); pollExport(); } catch (e) {}
+}
+function exportTwill() {                                    // plain download link: the server builds the .twill and sends it
+  const a = document.createElement('a'); a.href = '/api/export_twill'; document.body.appendChild(a); a.click(); a.remove(); toast('Building the .twill…', true);
+}
+function pollExport() {
+  setTimeout(async () => {
+    try {
+      const j = await (await fetch('/api/export_status')).json();
+      if (j.running) { setSave('saved', `exporting ${j.done}/${j.total}`); pollExport(); return; }
+      setSave('saved', 'saved');
+      if (j.trill) { const a = document.createElement('a'); a.href = '/api/download?f=' + encodeURIComponent(j.trill); a.download = j.trill; document.body.appendChild(a); a.click(); a.remove(); }
+      toast(`Labels written: ${j.boxes_ok} boxes, ${fmt(j.vox_ink || 0)} ink + ${fmt(j.vox_bg || 0)} background voxels -> ${j.out}` + (j.errors && j.errors.length ? ` (${j.errors.length} failed: ${j.errors[0]})` : ''), !(j.errors && j.errors.length));
+    } catch (e) { pollExport(); }
+  }, 1500);
+}
+
+// ---- pane dividers: strip | side column (vsplit), z-slice / annotations (hsplit); sizes kept in the browser prefs
+function splitDrag(el, onMove) {
+  el.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); capture(el, e.pointerId); el.classList.add('drag');
+    const mv = (ev) => onMove(ev), up = () => { el.classList.remove('drag'); el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); savePrefsSoon(); };
+    el.addEventListener('pointermove', mv); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+  });
+}
+splitDrag($('vsplit'), (e) => { S.xsw = Math.round(Math.max(240, Math.min(innerWidth - 320, innerWidth - e.clientX))); document.documentElement.style.setProperty('--xsw', S.xsw + 'px'); resize(); });
+splitDrag($('hsplit'), (e) => { const r = $('side').getBoundingClientRect(); S.xsh = Math.round(Math.max(80, Math.min(r.height - 90, e.clientY - r.top))); document.documentElement.style.setProperty('--xsh', S.xsh + 'px'); if (XS.on) xsResize(); });
+
+function resize() {
+  DPR = window.devicePixelRatio || 1; W = cv.clientWidth; H = cv.clientHeight;
+  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+  mini.width = Math.round(mini.clientWidth * DPR); mini.height = Math.round(mini.clientHeight * DPR);
+  if (INFO) { clampView(); loadMini(); redraw(); }
+  if (XS.on) xsResize();
+}
+window.addEventListener('resize', resize);
+
+// ------------------------------------------------------------------------------------------------------------------ z cross-section panel
+// Ctrl+click on the strip marks a point (blue circle) and shows the CT plane at its z with every turn's ring (yellow = the marked turn).
+// Panel: wheel zoom, drag pan, Shift+wheel steps z, Ctrl+click a ring jumps the strip there. Coordinates: level-0 voxels of the volume.
+const XS = { avail: false, on: false, info: null, z: 0, cx: 0, cy: 0, s: 2, img: null, imgP: null, rings: null, ringsZ: null, probe: null, req: 0, shown: 0, drag: null };
+const xsc = $('xsc'), xctx = xsc.getContext('2d'); let XW = 0, XH = 0, xsTimer = 0;
+const xsToScr = (x, y) => [(x - XS.cx) / XS.s + XW / 2, (y - XS.cy) / XS.s + XH / 2];
+const xsToVol = (u, v) => [XS.cx + (u - XW / 2) * XS.s, XS.cy + (v - XH / 2) * XS.s];
+function xsResize() { XW = xsc.clientWidth; XH = xsc.clientHeight; xsc.width = Math.max(1, Math.round(XW * DPR)); xsc.height = Math.max(1, Math.round(XH * DPR)); xsLoad(); }
+function setXsOn(on) {                                   // Z: the right column (z cross-section on top where available, annotations below)
+  S.sideOn = !!on; XS.on = S.sideOn && XS.avail;
+  document.body.classList.toggle('side-on', S.sideOn); document.body.classList.toggle('noxs', !XS.avail);
+  resize(); if (XS.on) xsResize(); savePrefsSoon();
+}
+function xsLoad() {                                     // debounced: CT view of the current window + the rings of the current z
+  xsDraw(); if (!XS.on || !XS.probe) return;
+  clearTimeout(xsTimer); xsTimer = setTimeout(() => {
+    const w = Math.max(16, Math.round(XW * DPR)), h = Math.max(16, Math.round(XH * DPR)), id = ++XS.req;
+    const P = { z: XS.z, cx: XS.cx, cy: XS.cy, s: XS.s, w: XW, h: XH }, im = new Image();
+    im.onload = () => { if (id > XS.shown) { XS.shown = id; XS.img = im; XS.imgP = P; xsDraw(); } };
+    im.src = `/xsec.png?z=${XS.z.toFixed(1)}&cx=${XS.cx.toFixed(1)}&cy=${XS.cy.toFixed(1)}&s=${(XS.s / DPR).toFixed(5)}&w=${w}&h=${h}`;
+    const zr = Math.round(XS.z);
+    if (XS.ringsZ !== zr) fetch(`/api/rings?z=${zr}`).then((r) => r.json()).then((j) => { if (Math.round(XS.z) === zr) { XS.rings = j.rings; XS.ringsZ = zr; xsDraw(); } }).catch(() => {});
+  }, 90);
+}
+function xsDraw() {
+  if (!XS.on) return;
+  xctx.setTransform(DPR, 0, 0, DPR, 0, 0); xctx.fillStyle = '#000'; xctx.fillRect(0, 0, XW, XH);
+  const info = $('xsinfo');
+  if (!XS.probe) { info.textContent = 'Ctrl+click on the strip to show the z cross-section there'; return; }
+  if (XS.img && XS.imgP) {                              // last image, placed where its window is now (smooth pan / zoom while loading)
+    const p = XS.imgP, k = p.s / XS.s, [dx, dy] = xsToScr(p.cx - p.w / 2 * p.s, p.cy - p.h / 2 * p.s);
+    xctx.imageSmoothingEnabled = k < 2; xctx.drawImage(XS.img, dx, dy, p.w * k, p.h * k);
+  }
+  if (XS.rings && XS.showRings !== false) {
+    let hl = null;
+    for (const r of XS.rings) { if (r.turn === XS.probe.turn) { hl = r; continue; } xsRing(r, 'rgba(70, 200, 255, 0.42)', 1); }
+    if (hl) xsRing(hl, '#ffd200', 2);
+  }
+  const [u, v] = xsToScr(XS.probe.x, XS.probe.y), off = Math.abs(XS.probe.z - XS.z) > XS.info.step;
+  xctx.setLineDash(off ? [4, 3] : []); xctx.lineWidth = 2.5; xctx.strokeStyle = '#fff'; xctx.beginPath(); xctx.arc(u, v, 9, 0, 2 * Math.PI); xctx.stroke();
+  xctx.lineWidth = 2; xctx.strokeStyle = '#3d8bff'; xctx.beginPath(); xctx.arc(u, v, 9, 0, 2 * Math.PI); xctx.stroke(); xctx.setLineDash([]);
+  info.innerHTML = `<b>z ${Math.round(XS.z)}</b> · marked <b>${XS.probe.turn}</b> (${XS.probe.ring}) at x ${Math.round(XS.probe.x)} y ${Math.round(XS.probe.y)} z ${Math.round(XS.probe.z)}` +
+    ` · ${(1 / XS.s * 100).toFixed(0)}%<br><span>cyan = our turns · wheel zoom · drag pan · Shift+wheel z · Ctrl+click a ring = jump there · R rings · Z hides</span>`;
+}
+function xsRing(r, col, lw) {
+  xctx.strokeStyle = col; xctx.lineWidth = lw; xctx.beginPath(); let pen = false, px = 0, py = 0;
+  for (let i = 0; i < r.x.length; i++) {
+    if (r.x[i] < 0) { pen = false; continue; }
+    const [u, v] = xsToScr(r.x[i], r.y[i]);
+    if (pen && Math.hypot(u - px, v - py) < 60 / XS.s * 4) xctx.lineTo(u, v); else xctx.moveTo(u, v);   // no line across a cut / gap
+    pen = true; px = u; py = v;
+  }
+  xctx.stroke();
+}
+function setProbe(j, centre) {
+  XS.probe = j; XS.z = j.z; if (centre) { XS.cx = j.x; XS.cy = j.y; }
+  if (!XS.on) setXsOn(true); xsLoad(); redraw();
+}
+async function probeStrip(x, y) {
+  try {
+    const r = await fetch(`/api/probe?x=${x.toFixed(1)}&y=${y.toFixed(1)}`), j = await r.json();
+    if (!r.ok) { toast(j.error || 'no mesh point there'); return; }
+    setProbe(j, true);
+  } catch (e) { toast(`probe failed: ${e.message}`); }
+}
+async function locateFromPanel(u, v) {                  // nearest ring point to the click -> that turn's flattened node -> strip
+  if (!XS.rings) return;
+  let best = null, bd = 18;
+  for (const r of XS.rings) for (let i = 0; i < r.x.length; i++) {
+    if (r.x[i] < 0) continue;
+    const [a, b] = xsToScr(r.x[i], r.y[i]), d = Math.hypot(a - u, b - v); if (d < bd) { bd = d; best = { turn: r.turn, x: r.x[i], y: r.y[i] }; }
+  }
+  if (!best) { toast('Ctrl+click closer to a ring'); return; }
+  const [vx, vy] = xsToVol(u, v);
+  try {
+    const r = await fetch(`/api/locate?turn=${best.turn}&x=${vx.toFixed(1)}&y=${vy.toFixed(1)}&z=${XS.z.toFixed(1)}`), j = await r.json();
+    if (!r.ok) { toast(j.error || 'not found'); return; }
+    S.cx = j.X; S.cy = j.Y; clampView(); setProbe(j, false); savePrefsSoon();
+  } catch (e) { toast(`locate failed: ${e.message}`); }
+}
+xsc.addEventListener('wheel', (e) => {
+  e.preventDefault(); if (!XS.probe) return;
+  const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? XH : 1, dy = (e.deltaY || e.deltaX) * k;
+  if (e.shiftKey) { const st = XS.info.step; XS.z = Math.max(XS.info.z0, Math.min(XS.info.z1, (Math.round(XS.z / st) + (dy > 0 ? 1 : -1)) * st)); }
+  else {
+    const r = xsc.getBoundingClientRect(), u = e.clientX - r.left, v = e.clientY - r.top, [vx, vy] = xsToVol(u, v);
+    XS.s = Math.max(0.25, Math.min(24, XS.s * Math.exp(dy * 0.0015))); XS.cx = vx - (u - XW / 2) * XS.s; XS.cy = vy - (v - XH / 2) * XS.s;
+  }
+  xsLoad();
+}, { passive: false });
+xsc.addEventListener('pointerdown', (e) => {
+  if (!XS.probe || e.button !== 0) return;
+  const r = xsc.getBoundingClientRect(), u = e.clientX - r.left, v = e.clientY - r.top;
+  if (e.ctrlKey || e.metaKey) { locateFromPanel(u, v); return; }
+  capture(xsc, e.pointerId); XS.drag = { u, v, id: e.pointerId }; xsc.style.cursor = 'grabbing';
+});
+xsc.addEventListener('pointermove', (e) => {
+  if (!XS.drag || e.pointerId !== XS.drag.id) return;
+  const r = xsc.getBoundingClientRect(), u = e.clientX - r.left, v = e.clientY - r.top;
+  XS.cx -= (u - XS.drag.u) * XS.s; XS.cy -= (v - XS.drag.v) * XS.s; XS.drag.u = u; XS.drag.v = v; xsLoad();
+});
+const xsEnd = (e) => { if (XS.drag && e.pointerId === XS.drag.id) { XS.drag = null; xsc.style.cursor = ''; } };
+xsc.addEventListener('pointerup', xsEnd); xsc.addEventListener('pointercancel', xsEnd);
+function drawProbe() {                                  // the marked point on the strip
+  if (!XS.probe) return;
+  const [u, v] = toScreen(XS.probe.X, XS.probe.Y);
+  ctx.lineWidth = 3; ctx.strokeStyle = '#fff'; ctx.beginPath(); ctx.arc(u, v, 10, 0, 2 * Math.PI); ctx.stroke();
+  ctx.lineWidth = 2; ctx.strokeStyle = '#3d8bff'; ctx.beginPath(); ctx.arc(u, v, 10, 0, 2 * Math.PI); ctx.stroke();
+}
+async function pullXsec() {                               // share packs ship without the z planes: download them from the public scan
+  const mb = XS.info && XS.info.pull_mb;
+  if (!confirm(`Download the z cross-section slices for this dataset from the public scan (about ${mb} MB)? You can keep annotating meanwhile.`)) return;
+  try { const j = await post('/api/pull_xsec', {}); if (j.error) { toast(j.error); return; } } catch (e) { return; }
+  toast('Pulling z slices…', true);
+  const poll = async () => {
+    let j; try { j = await (await fetch('/api/xinfo')).json(); } catch (e) { setTimeout(poll, 3000); return; }
+    const p = j.pull || {};
+    if (p.error) { toast('z slices: ' + p.error); return; }
+    if (j.xsec) { XS.info = j; XS.avail = !!(j.xsec && j.meshes); setXsOn(true); toast('z slices ready: Ctrl+click the strip to see a cross-section', true); return; }
+    if (p.total) toast(`Pulling z slices… ${p.done}/${p.total}`, true);
+    setTimeout(poll, 3000);
+  };
+  setTimeout(poll, 2000);
+}
+async function xsInit(pr) {
+  try { XS.info = await (await fetch('/api/xinfo')).json(); } catch (e) { XS.info = null; }
+  XS.avail = !!(XS.info && XS.info.xsec && XS.info.meshes);
+  setXsOn(!(pr && pr.xsOn === false));
+}
+
+// ------------------------------------------------------------------------------------------------------------------ menu bar + dialogs
+// File / Edit / View / Help (top left). File > Import data: a folder with tifxyz meshes + CT / ink / labels (or a .twill / .trill) becomes
+// a dataset in strip_annotator/library/ (dataset.py) with its own viewer; Dataset files and folders: where everything is.
+const MENUS = {
+  file: () => [
+    { t: 'Home', f: () => { location.href = INFO.home_url || '/'; }, dis: !INFO.home_url || !!INFO.home },
+    { t: 'Open folder…', k: 'Ctrl+Shift+O', f: openFolder },
+    { t: 'Import data…', k: 'Ctrl+O', f: openImport },
+    { t: 'Open dataset…', f: () => toggleSwitch(true), dis: $('batchgrp').style.display === 'none' },
+    { t: 'Pull z slices…', f: pullXsec, dis: !!INFO.home || !(XS.info && XS.info.pullable) },
+    '-',
+    { t: 'Export labels as .trill (3D + 2D)', f: exportLabels, dis: !L3.enabled || !!INFO.home },
+    { t: 'Export labels as .twill (2D)', f: exportTwill, dis: !!INFO.home },
+    '-',
+    { t: 'Dataset files and folders…', f: openInfo, dis: !!INFO.home },
+    { t: 'Show data folder', f: () => reveal(INFO.home ? INFO.lib : INFO.annot) },
+  ],
+  edit: () => [
+    { t: 'Undo', k: 'Ctrl+Z', f: undo },
+    { t: 'Name the selected letter…', k: 'F2', f: () => { const b = selBox(), r = cv.getBoundingClientRect(); if (b) { const [bx, by] = toScreen(b.x1, b.y0); nameBox(b.id, r.left + bx + 8, r.top + by); } }, dis: !selBox() },
+    { t: 'Delete selected box', k: 'Del', f: deleteSelected, dis: !selBox() },
+    '-',
+    { t: 'Open selected box in the 3D label editor', k: 'V', f: () => l3Open(false), dis: !selBox() },
+  ],
+  view: () => [
+    { t: 'CT', k: 'C', on: S.showCT, f: () => $('ctBtn').click() },
+    { t: 'Ink prediction', k: 'I', on: S.showInk && INFO.has_ink, f: () => $('inkBtn').click(), dis: !INFO.has_ink },
+    { t: 'Labels (as exported)', k: 'P', on: !!S.showLab, f: () => $('labBtn').click() },
+    '-',
+    { t: 'Side panel', k: 'Z', on: !!S.sideOn, f: () => setXsOn(!S.sideOn) },
+    { t: 'Annotations list', k: 'N', on: !$('ann').classList.contains('min'), f: () => $('annHead').click() },
+    '-',
+    { t: 'Fit height', k: 'F', f: fitHeight },
+    { t: 'Zoom in', k: '+', f: () => zoomAt(W / 2, H / 2, 1.5) },
+    { t: 'Zoom out', k: '-', f: () => zoomAt(W / 2, H / 2, 1 / 1.5) },
+  ],
+  help: () => [
+    { t: 'Keyboard shortcuts', k: '?', f: () => $('help').classList.toggle('show') },
+    { t: 'Where your data lives…', f: openInfo },
+  ],
+};
+let menuOpen = null;
+function showMenu(m) {
+  const d = $('mdrop'); document.querySelectorAll('#menus .mb').forEach((b) => b.classList.toggle('open', b.dataset.m === m));
+  if (!m || !INFO) { d.style.display = 'none'; menuOpen = null; return; }
+  if (d.parentElement !== document.body) document.body.appendChild(d);
+  menuOpen = m; d.textContent = '';
+  for (const it of MENUS[m]()) {
+    if (it === '-') { const sp = document.createElement('div'); sp.className = 'sep'; d.appendChild(sp); continue; }
+    const i = document.createElement('div'); i.className = 'i' + (it.on ? ' on' : '') + (it.dis ? ' dis' : '');
+    const a = document.createElement('span'); a.textContent = it.t; i.appendChild(a);
+    if (it.k) { const k = document.createElement('span'); k.className = 'k'; k.textContent = it.k; i.appendChild(k); }
+    i.addEventListener('click', () => { showMenu(null); it.f(); savePrefsSoon(); redraw(); }); d.appendChild(i);
+  }
+  const r = document.querySelector(`#menus .mb[data-m="${m}"]`).getBoundingClientRect(); d.style.left = `${r.left}px`; d.style.top = `${r.bottom + 3}px`; d.style.display = 'block';
+}
+document.querySelectorAll('#menus .mb').forEach((b) => {
+  b.addEventListener('pointerdown', (e) => { e.preventDefault(); showMenu(menuOpen === b.dataset.m ? null : b.dataset.m); });
+  b.addEventListener('pointerenter', () => { if (menuOpen && menuOpen !== b.dataset.m) showMenu(b.dataset.m); });
+});
+document.addEventListener('pointerdown', (e) => { if (menuOpen && !$('mdrop').contains(e.target) && !e.target.closest('#menus')) showMenu(null); }, true);
+
+const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function showModal(html) { $('dlg').innerHTML = html; $('modal').classList.add('show'); $('dlg').querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', closeModal)); }
+function closeModal() { $('modal').classList.remove('show'); clearInterval(IMP.timer); IMP.timer = 0; }
+$('modal').addEventListener('pointerdown', (e) => { if (e.target === $('modal')) closeModal(); });
+async function refreshSwitch() { try { const vr = await fetch('/viewers.json'), VL = vr.ok ? await vr.json() : []; if (Array.isArray(VL) && VL.length) buildSwitch(VL); } catch (e) {} }
+
+// ---- File > Import data
+const IMP = { src: null, lib: null, timer: 0, path: '', parent: null, home: '' };
+async function openImport() {
+  showModal(`<h2>Import data<button class="t x" data-close title="Close (Esc)">&#x2715;</button></h2>
+  <div class="body">
+    <div class="hint">A dataset is one or more <b>tifxyz meshes</b> (a folder with <code>x.tif y.tif z.tif meta.json</code>) with their images next to them:
+      CT (<code>*ct*</code>, <code>*mean*</code> or a <code>layers/</code> folder; rendered from the scan when missing), ink prediction (<code>*ink*</code>, <code>*pred*</code>)
+      and labels (<code>*inklabels*</code>, optional <code>*mask*</code> = labelled area). A <code>.twill</code> / <code>.trill</code> export works too.
+      Drop it into the inbox <code id="impInbox">…</code> or browse to it, then Import: every label becomes a box you can open in the 3D editor (V).</div>
+    <div class="pnl"><div class="hd">Inbox<button class="sb" id="impRefresh" style="margin-left:auto">Refresh</button></div><div class="list" id="impInboxL"><div class="empty">Loading…</div></div></div>
+    <div class="pnl"><div class="hd">Browse</div>
+      <div class="row"><input type="text" id="impPath" style="flex:1" spellcheck="false"><button class="sb" id="impGo">Go</button><button class="sb" id="impUp">Up</button><button class="sb" id="impHome">Home</button><button class="sb" id="impUse">Use this folder</button><button class="sb" id="impNative" style="display:none">Browse…</button></div>
+      <div class="list" id="impFs"></div></div>
+    <div class="pnl"><div class="hd">To import</div><div id="impSel" class="empty">Nothing selected yet: pick an inbox entry or a folder.</div>
+      <div class="grid"><label>Name</label><input type="text" id="impName" spellcheck="false" placeholder="dataset name">
+        <label>Scroll</label><input type="text" id="impScroll" placeholder="e.g. PHerc0814" spellcheck="false">
+        <label>Scan (3D labels)</label><select id="impVol"></select>
+        <label>Files</label><label style="color:var(--fg)"><input type="checkbox" id="impCopy"> copy the meshes into the library (otherwise they are linked: keep the folder where it is)</label></div></div>
+    <div class="log" id="impLog" style="display:none"></div>
+  </div>
+  <div class="foot"><span id="impMsg" style="margin-right:auto;color:var(--dim)"></span><button class="sb" data-close>Close</button><button class="pri" id="impOpen" style="display:none">Open dataset</button><button class="pri" id="impBtn" disabled>Import</button></div>`);
+  $('impRefresh').onclick = impLoadLib; $('impGo').onclick = () => impBrowse($('impPath').value);
+  $('impPath').onkeydown = (e) => { if (e.key === 'Enter') impBrowse($('impPath').value); };
+  $('impUp').onclick = () => impBrowse(IMP.parent || IMP.path); $('impHome').onclick = () => impBrowse(IMP.home || '~'); $('impUse').onclick = () => (IMP.openMode ? (IMP.openMode = false, openFolderPath(IMP.path)) : impSelect(IMP.path));
+  $('impBtn').onclick = impStart; $('impScroll').oninput = impVolFromScroll;
+  if (hasNative()) { $('impNative').style.display = ''; $('impNative').onclick = async () => { const f = await nativePick(IMP.path); if (f) { await impBrowse(f); impSelect(f); } }; }
+  try { await impLoadLib(); await impBrowse(IMP.path || (IMP.lib && IMP.lib.inbox_path) || ''); } catch (e) { $('impMsg').textContent = `Could not read the library: ${e.message}`; }
+  try { const st = await (await fetch('/api/import_status')).json(); if (st.running) impWatch(); } catch (e) {}
+}
+async function impLoadLib() {
+  const j = await (await fetch('/api/library')).json(); IMP.lib = j; $('impInbox').textContent = j.inbox_path;
+  const L = $('impInboxL'); L.textContent = '';
+  if (!j.inbox.length) L.innerHTML = '<div class="empty">The inbox is empty: copy a mesh folder (or a .twill / .trill) into it and press Refresh.</div>';
+  for (const it of j.inbox) {
+    const r = document.createElement('div'); r.className = 'row click' + (IMP.src === it.path ? ' sel' : '');
+    const what = it.meshes.length ? it.meshes.map((m) => `${m.name}: ${m.images.join(', ') || 'mesh only'}`).join(' · ') : (it.exports.length ? 'export file' : (it.notes[0] || 'nothing recognised'));
+    r.innerHTML = `<span class="n">${esc(it.name)}</span><span class="m">${esc(what)}</span><span class="r">${it.meshes.length ? `<span class="tag g">${it.meshes.length} mesh${it.meshes.length > 1 ? 'es' : ''}</span>` : ''}</span>`;
+    r.onclick = () => { L.querySelectorAll('.row').forEach((x) => x.classList.remove('sel')); r.classList.add('sel'); impSelect(it.path); }; L.appendChild(r);
+  }
+  const sel = $('impVol'), keep = sel.value; sel.textContent = '';
+  const none = document.createElement('option'); none.value = 'none'; none.textContent = 'none (2D only: no 3D labels)'; sel.appendChild(none);
+  for (const [k, u] of Object.entries(j.volumes)) { const o = document.createElement('option'); o.value = u; o.textContent = `${k} · ${u.replace(/\/$/, '').split('/').pop()}`; o.dataset.scroll = k; sel.appendChild(o); }
+  const c = document.createElement('option'); c.value = '__custom'; c.textContent = 'other scan URL…'; sel.appendChild(c);
+  sel.value = keep && [...sel.options].some((o) => o.value === keep) ? keep : 'none';
+  sel.onchange = () => {
+    if (sel.value !== '__custom') return;
+    const u = prompt('Level-0 zarr URL of the scan (https://…/volumes/<name>.zarr/)');
+    if (u) { const o2 = document.createElement('option'); o2.value = u; o2.textContent = u; sel.insertBefore(o2, c); sel.value = u; } else sel.value = 'none';
+  };
+}
+function impVolFromScroll() { const v = $('impScroll').value.trim().toLowerCase(), sel = $('impVol'); for (const o of sel.options) if (o.dataset.scroll && o.dataset.scroll.toLowerCase() === v) { sel.value = o.value; return; } }
+async function impBrowse(path) {
+  const r = await fetch(`/api/fs?path=${encodeURIComponent(path || '')}`), j = await r.json();
+  if (!r.ok) { $('impMsg').textContent = j.error || 'cannot open that folder'; return; }
+  IMP.path = j.path; IMP.parent = j.parent; IMP.home = j.home; $('impPath').value = j.path; $('impMsg').textContent = '';
+  const L = $('impFs'); L.textContent = '';
+  if (!j.entries.length) L.innerHTML = '<div class="empty">No folders or exports here.</div>';
+  for (const e of j.entries) {
+    const r_ = document.createElement('div'); r_.className = 'row click'; const full = e.path || (j.path.replace(/[\\/]$/, '') + '/' + e.name);
+    r_.innerHTML = `<span>${e.dir ? '&#x1F4C1;' : '&#x1F4E6;'}</span><span class="n">${esc(e.name)}</span>${e.tifxyz ? '<span class="tag g">tifxyz mesh</span>' : ''}${e.strip ? '<span class="tag">strip</span>' : ''}${e.export ? `<span class="tag">${e.mb} MB</span>` : ''}<span class="r"><button class="sb">Select</button></span>`;
+    r_.title = e.dir ? 'Click: open the folder · Select: import it' : 'Select: import this export';
+    r_.onclick = (ev) => { if (ev.target.tagName === 'BUTTON' || !e.dir) { L.querySelectorAll('.row').forEach((x) => x.classList.remove('sel')); r_.classList.add('sel'); impSelect(full); } else impBrowse(full); };
+    L.appendChild(r_);
+  }
+}
+async function impSelect(path) {
+  const box = $('impSel'); box.className = 'empty'; box.textContent = `Looking into ${path}…`; $('impBtn').disabled = true; IMP.src = null;
+  let j; try { j = await (await fetch(`/api/scan?path=${encodeURIComponent(path)}`)).json(); } catch (e) { box.textContent = `Could not read ${path}`; return; }
+  const ok = j.meshes.length || j.exports.length, nm = path.replace(/\/+$/, '').split('/').pop().replace(/\.(twill|trill)$/, '');
+  box.className = ''; box.innerHTML = `<div class="row" style="display:block;line-height:1.65"><b>${esc(j.src)}</b><br>` +
+    j.meshes.map((m) => `<span class="tag g">${esc(m.name)}</span> ${m.grid[1]}&times;${m.grid[0]} nodes${m.scale ? ` (scale ${m.scale})` : ''} &middot; ` +
+      ['ct', 'ink', 'labels', 'mask'].map((k) => m.images[k] ? `${k} <code>${esc(m.images[k])}</code>` : `<span style="color:var(--dim)">no ${k}</span>`).join(' &middot; ')).join('<br>') +
+    (j.exports.length ? `export: ${j.exports.map(esc).join(', ')}` : '') + (j.notes.length ? `<br><span style="color:#ffb3b3">${j.notes.map(esc).join('; ')}</span>` : '') +
+    (j.meshes.some((m) => !m.images.ct) ? '<br><span class="tag w">no CT image</span> it will be rendered from the scan (needs the scan URL; slow over the internet)' : '') + '</div>';
+  if (!ok) return;
+  IMP.src = j.src; $('impName').value = nm; if (j.scroll) { $('impScroll').value = j.scroll; impVolFromScroll(); }
+  $('impBtn').disabled = false; $('impOpen').style.display = 'none';
+}
+async function impStart() {
+  if (!IMP.src) return; $('impBtn').disabled = true; $('impOpen').style.display = 'none'; $('impMsg').textContent = 'Starting…';
+  try {
+    const r = await fetch('/api/import', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ src: IMP.src, name: $('impName').value.trim(), scroll: $('impScroll').value.trim(), volume: $('impVol').value, copy: $('impCopy').checked }) });
+    const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error || `HTTP ${r.status}`);
+    impWatch();
+  } catch (e) { $('impMsg').textContent = `Import failed: ${e.message}`; $('impBtn').disabled = false; }
+}
+function impWatch() {
+  const lg = $('impLog'); lg.style.display = 'block'; clearInterval(IMP.timer);
+  IMP.timer = setInterval(async () => {
+    let j; try { j = await (await fetch('/api/import_status')).json(); } catch (e) { return; }
+    if (!$('impLog')) { clearInterval(IMP.timer); return; }
+    lg.textContent = (j.log || []).join('\n'); lg.scrollTop = lg.scrollHeight;
+    $('impMsg').textContent = j.running ? 'Importing…' : j.error ? `Failed: ${j.error}` : j.url ? 'Imported: open it, or import more.' : '';
+    if (!j.running) {
+      clearInterval(IMP.timer); IMP.timer = 0; $('impBtn').disabled = !IMP.src;
+      if (j.url) { const b = $('impOpen'); b.style.display = ''; b.onclick = () => { location.href = j.url; }; refreshSwitch(); }
+    }
+  }, 700);
+}
+
+// ---- native folder picker (inside the inkr app: window.pywebview.api) with the built-in browser as the fallback; reveal in the file manager
+function hasNative() { return !!(window.pywebview && window.pywebview.api && window.pywebview.api.pick_folder); }
+async function nativePick(start) { try { return await window.pywebview.api.pick_folder(start || ''); } catch (e) { toast(`folder dialog: ${e.message || e}`); return null; } }
+async function reveal(path) {
+  try { const r = await fetch('/api/reveal', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path }) }), j = await r.json(); if (!r.ok || j.error) throw new Error(j.error); toast(`Opened ${j.path}`, true); }
+  catch (e) { toast(`Could not open the folder: ${e.message}`); }
+}
+async function openFolderPath(f) {
+  try {
+    const r = await fetch('/api/open_folder', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: f }) }), j = await r.json();
+    if (!r.ok || j.error) throw new Error(j.error || `HTTP ${r.status}`);
+    if (j.action === 'open') { toast(j.opened > 1 ? `${j.opened} datasets added (switch between them with the dataset menu); opening the first…` : 'Opening…', true); setTimeout(() => { location.href = j.url; }, j.opened > 1 ? 1500 : 0); } else { await openImport(); await impBrowse(j.path); impSelect(j.path); }
+  } catch (e) { toast(`Could not open ${f}: ${e.message}`); }
+}
+async function openFolder() {                                // a strip / dataset folder opens; a folder with meshes goes to Import
+  if (hasNative()) { const f = await nativePick(''); if (f) openFolderPath(f); return; }
+  await openImport(); toast('Browse to the folder and press "Use this folder" (strip and dataset folders open directly)', true); IMP.openMode = true;
+}
+
+// ---- File > Dataset files and folders (also Help > Where your data lives)
+async function openInfo() {
+  let d, L;
+  try { [d, L] = await Promise.all([fetch('/api/dataset_info').then((r) => r.json()), fetch('/api/library').then((r) => r.json())]); } catch (e) { toast(`Could not read the dataset info: ${e.message}`); return; }
+  const ds = d.dataset, dl = (f) => `<a href="/api/download?f=${encodeURIComponent(f)}">${esc(f)}</a>`;
+  showModal(`<h2>Dataset files and folders<button class="t x" data-close title="Close (Esc)">&#x2715;</button></h2><div class="body">
+   <div class="pnl"><div class="hd">This dataset</div><div class="grid">
+     <label>Scroll</label><span>${esc(d.scroll)} &middot; ${d.turns} segment${d.turns === 1 ? '' : 's'}${ds ? ` &middot; imported ${esc(ds.imported)} from <code>${esc(ds.source)}</code>` : ''}</span>
+     <label>Your annotations</label><span><code>${esc(d.annot)}/events.jsonl</code> &nbsp;the edit log: the only file to back up <button class="sb" data-rev="${esc(d.annot)}">Show</button></span>
+     <label>Exports</label><span><code>${esc(d.exports)}</code><br>${d.export_files.length ? d.export_files.map(dl).join(' &middot; ') : 'none yet (File &gt; Export labels)'}</span>
+     <label>Viewer data</label><code>${esc(d.strip)}</code>
+     <label>Meshes</label><code>${esc(d.meshes || 'none: 3D labels off')}</code>
+     <label>Scan</label><code>${esc(d.volume || 'none: 3D labels off')}</code>
+   </div></div>
+   <div class="pnl"><div class="hd">Library: imported datasets</div><div class="tree"><b>${esc(L.lib)}/</b>
+  <b>inbox/</b>             drop a mesh folder (tifxyz + CT / ink / labels) or a .twill / .trill here, then File &gt; Import data
+  <b>&lt;dataset&gt;/</b>
+    dataset.json       what was imported, from where, what was found
+    meshes/&lt;segment&gt;/  x.tif y.tif z.tif meta.json (linked, or copied)
+    strip/             viewer data built on import (do not edit)
+    annotations/       your work: events.jsonl, labels3d/, exports/ (.trill, .twill)</div>
+     <div class="list">${L.datasets.length ? L.datasets.map((x) => `<div class="row"><span class="n">${esc(x.name)}</span><span class="m">${esc(x.scroll || '')} &middot; ${x.segments} segment(s) &middot; ${x.boxes ?? 0} label boxes &middot; ${esc((x.imported || '').slice(0, 16))}</span><span class="r">${x.url ? `<a href="${esc(x.url)}">open</a>` : `<button class="sb" data-serve="${esc(x.name)}">open</button>`}</span></div>`).join('') : '<div class="empty">No imported datasets yet: File &gt; Import data.</div>'}</div></div>
+  </div><div class="foot"><button class="sb" data-close>Close</button><button class="pri" id="infImp">Import data…</button></div>`);
+  $('infImp').onclick = openImport;
+  $('dlg').querySelectorAll('[data-rev]').forEach((b) => b.addEventListener('click', () => reveal(b.dataset.rev)));
+  $('dlg').querySelectorAll('[data-serve]').forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true; b.textContent = 'starting…';
+    try { const r = await fetch('/api/serve', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: b.dataset.serve }) }), j = await r.json();
+      if (!r.ok || j.error) throw new Error(j.error || `HTTP ${r.status}`); location.href = j.url; } catch (e) { b.textContent = 'failed'; toast(e.message); }
+  }));
+}
+
+// ---- home screen (no dataset open): the datasets of the library and how to import one
+async function homeInit() {
+  document.body.classList.add('home'); $('homeImp').onclick = openImport; $('homeOpen').onclick = openFolder;
+  try { const vr = await fetch('/viewers.json'), VL = vr.ok ? await vr.json() : []; if (Array.isArray(VL) && VL.length) buildSwitch(VL); } catch (e) {}
+  let L = null, VL = []; try { L = await (await fetch('/api/library')).json(); } catch (e) {}
+  try { VL = await (await fetch('/viewers.json')).json(); } catch (e) {}
+  if (L) $('homeInbox').textContent = L.inbox_path;
+  const el = $('homeList'); el.textContent = ''; const items = [];
+  for (const v of VL || []) if (v.strip) items.push({ name: v.label || v.name, meta: `${v.scroll || ''} · ${v.desc || ''}`, strip: v.strip });     // opened folders + imported datasets
+  for (const d of (L && L.datasets) || []) if (!items.some((i) => i.name === d.name)) items.push({ name: d.name, meta: `${d.scroll || ''} · ${d.segments} segment(s) · ${d.boxes ?? 0} label boxes`, serve: d.name });
+  if (!items.length) { el.innerHTML = '<div class="ds"><span class="m">No datasets yet: Open folder (a strip or dataset folder) or Import data.</span></div>'; return; }
+  for (const d of items) {
+    const r = document.createElement('div'); r.className = 'ds';
+    r.innerHTML = `<span class="n">${esc(d.name)}</span><span class="m">${esc(d.meta)}</span>`;
+    const b = document.createElement('button'); b.className = 'pri'; b.textContent = 'Open';
+    b.onclick = async () => {
+      b.disabled = true; b.textContent = 'opening…';
+      if (d.strip) { location.href = `/open?strip=${encodeURIComponent(d.strip)}`; return; }
+      try { const rr = await fetch('/api/serve', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: d.serve }) }), j = await rr.json();
+        if (!rr.ok || j.error) throw new Error(j.error || `HTTP ${rr.status}`); location.href = j.url; } catch (e) { b.disabled = false; b.textContent = 'Open'; toast(e.message); }
+    };
+    r.appendChild(b); el.appendChild(r);
+  }
+}
+
+// ------------------------------------------------------------------------------------------------------------------ start
+(async function init() {
+  resize();
+  const r = await fetch('/api/info'); INFO = await r.json(); INKED = new Set(INFO.inked || []);
+  if (INFO.home) { await homeInit(); return; }                             // no dataset: the home screen
+  try {                                                                    // strip / batch switch (server --viewers list; hidden when empty)
+    const vr = await fetch('/viewers.json'), VL = vr.ok ? await vr.json() : [];
+    if (Array.isArray(VL) && VL.length) buildSwitch(VL);
+  } catch (e) {}
+  if (!INFO.has_ink) { $('inkBtn').style.display = 'none'; $('inkOpL').style.display = 'none'; $('inkFlL').style.display = 'none'; }   // CT-only strip: no ink controls
+  let pr = null; try { pr = JSON.parse(localStorage.getItem(PREF_KEY) || 'null'); } catch (e) {}
+  if (pr && pr.strip !== INFO.strip) pr = { ...pr, cx: undefined, cy: undefined, s: undefined, ctLo: undefined, ctHi: undefined };
+  else if (pr && String(pr.ctDef) !== String([INFO.ct_lo, INFO.ct_hi])) pr = { ...pr, ctLo: undefined, ctHi: undefined };   // server default window changed: use it
+  const num = (v, d) => (typeof v === 'number' && isFinite(v) ? v : d);
+  S.ctLo = num(pr && pr.ctLo, INFO.ct_lo); S.ctHi = num(pr && pr.ctHi, INFO.ct_hi);
+  S.inkOp = num(pr && pr.inkOp, 0.7); S.brush = num(pr && pr.brush, 24);
+  S.inkFl = pr && pr.strip === INFO.strip && pr.inkFlDef === INFO.ink_floor ? num(pr.inkFl, INFO.ink_floor) : INFO.ink_floor;   // display cutoff, per strip
+  $('inkFl').value = S.inkFl; $('inkFlV').textContent = S.inkFl;
+  S.showCT = pr ? pr.showCT !== false : true; S.showInk = pr ? pr.showInk !== false : true;
+  S.boxCls = pr && (pr.boxCls === 'noink' || pr.boxCls === 'charp') ? pr.boxCls : 'char';
+  $('ctLo').value = S.ctLo; $('ctHi').value = S.ctHi; $('inkOp').value = Math.round(S.inkOp * 100);
+  setToggle('ctBtn', S.showCT); setToggle('inkBtn', S.showInk);
+  S.showLab = !!(pr && pr.showLab); setToggle('labBtn', S.showLab);
+  if (pr && pr.annMin) { $('ann').classList.add('min'); document.body.classList.add('annmin'); $('annTog').innerHTML = '&#x25B8;'; }
+  if (pr && typeof pr.xsw === 'number') { S.xsw = Math.max(240, Math.min(innerWidth - 320, pr.xsw)); document.documentElement.style.setProperty('--xsw', S.xsw + 'px'); }
+  if (pr && typeof pr.xsh === 'number') { S.xsh = Math.max(80, pr.xsh); document.documentElement.style.setProperty('--xsh', S.xsh + 'px'); }
+  try { const li = await (await fetch('/api/label_info')).json(); L3.enabled = !!li.enabled; } catch (e) {}
+  XS.showRings = !(pr && pr.xsRings === false); xsSyncBtns();
+  if (pr && typeof pr.s === 'number') { S.s = pr.s; S.cx = pr.cx; S.cy = pr.cy; clampView(); }
+  else { fitHeight(); const seg = INFO.turns[Math.floor(INFO.turns.length / 2)]; S.cx = seg ? seg.x0 + seg.w / 2 : INFO.width / 2; clampView(); }
+  setTool(pr && ['pan', 'mask', 'box'].includes(pr.tool) ? pr.tool : 'pan');
+  setSave('saved', 'saved'); loadMini('all'); await loadBoxes(); redraw(); await xsInit(pr);
+})().catch((e) => toast(`Could not load the strip: ${e.message}`));
+</script>
+</body>
+</html>

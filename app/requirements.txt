@@ -1,0 +1,11 @@
+# inkr: what the app needs (the build machine also needs pyinstaller; Linux also PyQt6 + PyQt6-WebEngine + qtpy)
+numpy
+scipy
+pillow
+tifffile
+zarr>=2.18
+numcodecs
+fsspec        # zarr over https (the scan, for the 3D labels)
+aiohttp
+pywebview>=5
+pyinstaller>=6.10
