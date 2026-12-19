@@ -16,7 +16,8 @@ Both formats are plain zip files (open with any unzip; members are .json, .png a
   plus everything of the .twill (labels/, ct/, ink/, mesh/), so one .trill holds both views.
 
 Reconstruct:  python3 trillwill.py to-tifs FILE OUT_DIR
-  .twill/.trill -> OUT/<T>/inklabels.tif (255 ink, full turn size), labelmask.tif (255 = labelled ink or background), ct.tif, ink.tif,
+  .twill/.trill -> villa's segment folders: OUT/<scroll>_<T>/<scroll>_<T>_inklabels.tif (255 ink, full turn size), <..>_supervision_mask.tif
+                   (255 = labelled ink or background), ct.tif, ink.tif, + OUT/segments.json,
                    mesh/ (tifxyz: x.tif y.tif z.tif meta.json, full turn grid, -1 outside the crop)
   .trill        -> OUT/labels_zyx.tif (uint8 volume crop: 2 ink, 1 background, 0 none) + OUT/origin.json (z0, y0, x0, voxel size, URL)
 """
@@ -38,7 +39,7 @@ def _npy(a):
 
 def turn_labels(strip, boxes, label2d, cut):
     """Per turn: full-size label (0 none, 1 bg, 2 ink) in turn-image px, plus the box records. label2d / cut: labels3d / server functions."""
-    T = {t['turn']: t for t in strip.turns}; out, recs = {}, []
+    T = {t['turn']: t for t in strip.turns}; out, recs, strokes = {}, [], {}
     for b in boxes:
         t = T.get(b.get('turn')) or next((u for u in strip.turns if u['x0'] <= b['x0'] < u['x0'] + u['w']), None)
         if t is None: continue
@@ -54,7 +55,12 @@ def turn_labels(strip, boxes, label2d, cut):
         recs.append(dict(id=b['id'], name=b.get('name'), cls=b['cls'], cut=None if c is None else float(c), turn=t['turn'], src=b.get('src', 'cut'), painted_strokes=len(b.get('paint') or []),
                          strip_box=[b['x0'], b['y0'], b['x1'], b['y1']],
                          turn_box=[tx[0], int(ys[okY][0]) if okY.any() else 0, tx[1] + 1, int(ys[okY][-1]) + 1 if okY.any() else 0],
-                         ink_px=int((sub == 2).sum()), bg_px=int((sub == 1).sum())))
+                         ink_px=int((sub == 2).sum()), bg_px=int((sub == 1).sum()), cut_set=b.get('cut')))
+        for pnt in b.get('paint') or []:                                     # 3D label-brush strokes, in turn px (u, v): survive a re-laid-out strip
+            if pnt['id'] in strokes: continue
+            uv = [[(t['w'] - 1 - (X - t['x0'])) if t['flipped'] else (X - t['x0']), Y - t['y0']] for X, Y in pnt['pts']]
+            strokes[pnt['id']] = dict(id=pnt['id'], turn=t['turn'], mode=pnt['mode'], r=pnt['r'], pts_turn=[[round(float(a), 1), round(float(c), 1)] for a, c in uv])
+    turn_labels.strokes = list(strokes.values())
     return out, recs
 
 
@@ -62,7 +68,7 @@ def write(path, strip, boxes, label2d, cut, mesh_dir=None, info=None, vox=None):
     """Write a .twill (vox None) or .trill (vox = dict(zyx, v, params...)) file. strip: server.Strip (turns, arr['ct'/'ink'] level 0)."""
     t0 = time.time(); labs, recs = turn_labels(strip, boxes, label2d, cut); T = {t['turn']: t for t in strip.turns}
     man = dict(format='trill' if vox is not None else 'twill', format_version=FORMAT_VERSION, made=time.strftime('%Y-%m-%d %H:%M:%S'),
-               label_values=dict(ink=255, background=128, unlabelled=0), boxes=recs, turns={}, **(info or {}))
+               label_values=dict(ink=255, background=128, unlabelled=0), boxes=recs, strokes=getattr(turn_labels, 'strokes', []), turns={}, **(info or {}))
     with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         for name, L in labs.items():
             t = T[name]; yy, xx = np.nonzero(L)
@@ -106,16 +112,18 @@ def to_tifs(path, out):
     with zipfile.ZipFile(path) as z:
         man = json.loads(z.read('manifest.json')); names = set(z.namelist())
         rd = lambda n: np.array(Image.open(io.BytesIO(z.read(n))))
+        scroll = str(man.get('scroll') or 'segment').replace(' ', '_'); segs = []
         for T, r in man['turns'].items():
-            d = os.path.join(out, T); os.makedirs(d, exist_ok=True); H, W = r['image_hw']; y0, x0, h, w = r['crop_yx_hw']
+            seg = f'{scroll}_{T}'; segs.append(seg)                       # villa: one folder per segment, labels named <seg>_<kind>.tif
+            d = os.path.join(out, seg); os.makedirs(d, exist_ok=True); H, W = r['image_hw']; y0, x0, h, w = r['crop_yx_hw']
             L = np.zeros((H, W), np.uint8); A = {k: np.zeros((H, W), np.uint8) for k in ('ct', 'ink')}
             for tl in r['tiles']:
                 ty, tx, th, tw = tl['yx_hw']; k_ = f'{T}/{tl["box"]}'
                 L[ty:ty + th, tx:tx + tw] = np.maximum(L[ty:ty + th, tx:tx + tw], rd(f'labels/{k_}.png'))
                 for k in A:
                     if f'{k}/{k_}.png' in names: A[k][ty:ty + th, tx:tx + tw] = rd(f'{k}/{k_}.png')
-            tifffile.imwrite(f'{d}/inklabels.tif', np.where(L == 255, 255, 0).astype(np.uint8), compression='zlib')
-            tifffile.imwrite(f'{d}/labelmask.tif', np.where(L > 0, 255, 0).astype(np.uint8), compression='zlib')
+            tifffile.imwrite(f'{d}/{seg}_inklabels.tif', np.where(L == 255, 255, 0).astype(np.uint8), compression='zlib')
+            tifffile.imwrite(f'{d}/{seg}_supervision_mask.tif', np.where(L > 0, 255, 0).astype(np.uint8), compression='zlib')
             for k in A:
                 if A[k].any(): tifffile.imwrite(f'{d}/{k}.tif', A[k], compression='zlib')
             if 'mesh_crop_rc' in r:
@@ -123,6 +131,12 @@ def to_tifs(path, out):
                 for c in 'xyz':
                     A = np.full((hN, wN), -1, np.float32); A[r0:r0 + rh, c0:c0 + cw] = np.load(io.BytesIO(z.read(f'mesh/{T}/{c}.npy'))); tifffile.imwrite(f'{md}/{c}.tif', A)
                 open(f'{md}/meta.json', 'wb').write(z.read(f'mesh/{T}/meta.json'))
+        json.dump(dict(format='villa ink_detection segment folders (vesuvius.ink_detection.data.segment)', volume=man.get('volume_url'), voxel_um=man.get('voxel_um'),
+                       segments=segs, files={'<seg>_inklabels.tif': 'uint8, 255 = ink', '<seg>_supervision_mask.tif': 'uint8, 255 = labelled (ink or background); 0 = unknown',
+                                             'ct.tif / ink.tif': 'the 2D images the labels were drawn on (same pixel grid)',
+                                             'mesh/': 'tifxyz (x.tif y.tif z.tif meta.json) of the segment; the surface volume for training is rendered from it '
+                                                      '(vc_render_tifxyz with the volume above), on the same pixel grid as the labels'},
+                       made=time.strftime('%Y-%m-%d %H:%M:%S')), open(os.path.join(out, 'segments.json'), 'w'), indent=1)
         if man['format'] == 'trill' and man.get('voxels', {}).get('bbox_zyx'):
             zyx = np.load(io.BytesIO(z.read('zyx.npy'))); v = np.load(io.BytesIO(z.read('v.npy'))); lo, hi = man['voxels']['bbox_zyx']
             Vol = np.zeros(tuple(int(b - a) for a, b in zip(lo, hi)), np.uint8); i = zyx - np.array(lo)

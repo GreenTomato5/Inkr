@@ -64,7 +64,8 @@ try:
     check(man['turns']['segA']['ink_px'] == int((want == 2).sum()), '.twill manifest ink count')
     check(any(b.get('name') == 'α?' for b in man['boxes']), 'letter name in the .twill box records')
     out = os.path.join(tmp, 'rt'); trillwill.to_tifs(f, out)
-    check(np.array_equal(tifffile.imread(f'{out}/segA/inklabels.tif') > 0, want == 2) and np.array_equal(tifffile.imread(f'{out}/segA/labelmask.tif') > 0, want > 0),
+    sg = next(x for x in json.load(open(f'{out}/segments.json'))['segments'] if x.endswith('segA'))          # villa layout: <scroll>_<turn>/<seg>_<kind>.tif
+    check(np.array_equal(tifffile.imread(f'{out}/{sg}/{sg}_inklabels.tif') > 0, want == 2) and np.array_equal(tifffile.imread(f'{out}/{sg}/{sg}_supervision_mask.tif') > 0, want > 0),
           '.twill -> tifs reproduces ink and labelled area exactly')
     ds2 = DS.import_dataset(f, 'again', 'PHercTest', 'none', log=lambda m: None)
     check(ds2['starter_boxes'] == 2 and os.path.isdir(os.path.join(DS.LIB, 'again', 'unpacked')), 'a .twill imports as a dataset again')

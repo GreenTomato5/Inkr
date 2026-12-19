@@ -477,6 +477,43 @@ class LabelSvc:
     def box(self, bid):
         with self.a.lock: return next((b for b in self.a.boxes() if b['id'] == bid), None)
 
+    def prefetch_near(self, b, n=6):
+        """After a box opens: download (disk cache only) the CT of the n boxes before and after it in strip order, nearest first, so
+        moving to the next box needs no download. A newer call replaces a running one."""
+        if self.labeler is None: return
+        if getattr(self, '_pf_stop', None) is not None: self._pf_stop.set()
+        stop = self._pf_stop = threading.Event()
+        def work():
+            try:
+                with self.a.lock: boxes = sorted(self.a.boxes(), key=lambda q: (q['x0'], q['y0']))
+                ids = [q['id'] for q in boxes]
+                if b.get('id') not in ids: return
+                i = ids.index(b['id']); order = []
+                for k in range(1, n + 1):
+                    order += [boxes[j] for j in (i + k, i - k) if 0 <= j < len(boxes)]
+                for q in order:
+                    if stop.is_set(): return
+                    with self.run_lock: keys = self.labeler.ct_keys(q)          # geometry only (mesh sampling), no CT read
+                    self.labeler.ct().prefetch(keys, threads=8, stop=stop)
+            except Exception as e: print(f'prefetch: {e}', flush=True)
+        threading.Thread(target=work, daemon=True).start()
+
+    def prefetch_all(self):
+        """Download the CT of every box (disk cache; e.g. File > Download CT for all boxes). Progress in self.pf_all."""
+        if self.labeler is None: return dict(error='no 3D labels for this strip')
+        if getattr(self, 'pf_all', {}).get('running'): return dict(self.pf_all)
+        self.pf_all = st = dict(running=True, boxes=0, total=0, chunks=0, error=None)
+        def work():
+            try:
+                with self.a.lock: boxes = sorted(self.a.boxes(), key=lambda q: (q['x0'], q['y0']))
+                st['total'] = len(boxes)
+                for q in boxes:
+                    with self.run_lock: keys = self.labeler.ct_keys(q)
+                    st['chunks'] += self.labeler.ct().prefetch(keys, threads=12); st['boxes'] += 1
+            except Exception as e: st['error'] = str(e)
+            finally: st['running'] = False
+        threading.Thread(target=work, daemon=True).start(); return dict(st)
+
     def run3d(self, b, force=False):
         """3D label of one box (cached: reused while the box, its cutoff, the parameters and the mesh are unchanged)."""
         if self.labeler is None: raise ValueError('no flattened turn meshes for this strip (server --flat)')
@@ -513,6 +550,49 @@ class LabelSvc:
                     voxel_um=float(self.s.layout.get('px_um', 9.362)), strip_note=self.s.layout.get('note'), layout_turns=len(self.s.turns))
         return trillwill.write(path, self.s, boxes, label2d, self.cut, mesh_dir=self.labeler.mesh_dir if self.labeler else None, info=info, vox=vox)
 
+    def make_tifs(self):
+        """File > Export labels as TIFs: villa's training layout (one folder per labelled turn: <seg>_inklabels.tif,
+        <seg>_supervision_mask.tif, ct.tif, ink.tif, mesh/ tifxyz; segments.json) under ANNOT/exports/tifs_<time>/, made from a fresh .twill."""
+        import trillwill
+        p, _ = self.make_twill(); out = p[:-len('.twill')] + '_tifs'; m = trillwill.to_tifs(p, out); return out, len(m['turns'])
+
+    def import_labels(self, path):
+        """File > Import labels: the boxes (class, cutoff, letter name) and 3D brush strokes of a .twill / .trill, placed on this strip by
+        winding name and position on the winding (turn px), so any copy of the same dataset works even if its strip is laid out differently.
+        Boxes already here (same class and place) and strokes already here are skipped; anything that cannot be placed is reported."""
+        import zipfile
+        with zipfile.ZipFile(path) as z: man = json.loads(z.read('manifest.json'))
+        T = {t['turn']: t for t in self.s.turns}; rep = dict(boxes_added=0, boxes_skipped_existing=0, strokes_added=0, strokes_skipped_existing=0, problems=[])
+        with self.a.lock: have = {(b['cls'], b['x0'], b['y0'], b['x1'], b['y1']) for b in self.a.boxes()}
+        def fits(name):
+            t = T.get(name); r = man.get('turns', {}).get(name)
+            if t is None: return None, f'winding {name} is not in this strip'
+            if r and list(r['image_hw']) != [t['h'], t['w']]: return None, f'winding {name} has another size here ({t["h"]}x{t["w"]} vs {r["image_hw"][0]}x{r["image_hw"][1]}): a different flattening'
+            return t, None
+        for b in man.get('boxes', []):
+            t, why = fits(b['turn'])
+            if t is None: rep['problems'].append(f'box {b["id"]}: {why}'); continue
+            if b.get('src', 'cut') != 'cut': rep['problems'].append(f'box {b["id"]}: its label came from an imported label image (not carried)'); continue
+            u0, v0, u1, v1 = b['turn_box']
+            x0, x1 = (t['x0'] + t['w'] - u1, t['x0'] + t['w'] - u0) if t['flipped'] else (t['x0'] + u0, t['x0'] + u1)
+            op = dict(kind='box', cls=b['cls'], x0=x0, y0=t['y0'] + v0, x1=x1, y1=t['y0'] + v1)
+            if (op['cls'], op['x0'], op['y0'], op['x1'], op['y1']) in have: rep['boxes_skipped_existing'] += 1; continue
+            if b.get('cut') is not None and b['cls'] != 'noink': op['cut'] = b['cut']
+            if b.get('name'): op['name'] = b['name']
+            try: self.a.apply(op); rep['boxes_added'] += 1
+            except Exception as e: rep['problems'].append(f'box {b["id"]}: {e}')
+        with self.a.lock: old = {(o['mode'], o['r'], json.dumps(o['pts'])) for i, o in enumerate(self.a.ops) if o and self.a.alive[i] and o.get('kind') == 'lstroke'} if isinstance(self.a.ops, list) else \
+                          {(o['mode'], o['r'], json.dumps(o['pts'])) for i, o in self.a.ops.items() if o and self.a.alive.get(i) and o.get('kind') == 'lstroke'}
+        for k in man.get('strokes', []):
+            t, why = fits(k['turn'])
+            if t is None: rep['problems'].append(f'stroke {k["id"]}: {why}'); continue
+            pts = [[round(float((t['x0'] + t['w'] - 1 - u) if t['flipped'] else (t['x0'] + u)), 1), round(float(t['y0'] + vv), 1)] for u, vv in k['pts_turn']]
+            if (k['mode'], round(float(k['r']), 2), json.dumps(pts)) in old: rep['strokes_skipped_existing'] += 1; continue
+            try: self.a.apply(dict(kind='lstroke', mode=k['mode'], r=k['r'], pts=pts)); rep['strokes_added'] += 1
+            except Exception as e: rep['problems'].append(f'stroke {k["id"]}: {e}')
+        rep['source'] = dict(format=man.get('format'), scroll=man.get('scroll'), made=man.get('made'), boxes=len(man.get('boxes', [])), strokes=len(man.get('strokes', [])))
+        return rep
+
     def make_twill(self):
         with self.a.lock: boxes = self.a.boxes()
         p = self.file_path('twill'); m = self.write_file(p, boxes); return p, m
@@ -528,6 +608,7 @@ class LabelSvc:
                 try: self.run3d(b); ok.append(b['id'])
                 except Exception as e: self.export['errors'].append(f'box {b["id"]}: {e}')
                 self.export['done'] += 1
+            if self.labeler: self.labeler.flush()                  # background writes of labels3d.npz finish first
             ni, nb = l3d_merge(self.out, ok)
             json.dump(dict(version=L3D_VERSION, strip=os.path.abspath(self.s.dir), annot=self.a.dir, flat=self.labeler.flat_fmt if self.labeler else None,
                            boxes=ok, vox_ink=ni, vox_bg=nb, made=time.strftime('%Y-%m-%d %H:%M:%S'), errors=self.export['errors']),
@@ -699,7 +780,7 @@ class Handler(BaseHTTPRequestHandler):
                 used, auto = LS.cut(b) if b['cls'] != 'noink' and b.get('src', 'cut') == 'cut' else (None, None)
                 return self._json(dict(id=bid, cut=b.get('cut'), auto=auto, used=used, src=b.get('src', 'cut')))
             if p == '/api/label3d':
-                st, cached = LS.run3d(b, force=q.get('force', ['0'])[0] == '1'); d = os.path.join(LS.out, f'box_{bid}')
+                st, cached = LS.run3d(b, force=q.get('force', ['0'])[0] == '1'); d = os.path.join(LS.out, f'box_{bid}'); LS.prefetch_near(b)
                 v = int(os.path.getmtime(os.path.join(d, 'stats.json')))
                 return self._json(dict(stats=st, cached=cached, check=f'/labels3d/box_{bid}/check.png?v={v}' if os.path.exists(os.path.join(d, 'check.png')) else None,
                                        pts=f'/api/label3d_pts?box={bid}&v={v}' if os.path.exists(os.path.join(d, 'view.npz')) else None, dir=d))
@@ -821,6 +902,15 @@ class Handler(BaseHTTPRequestHandler):
         A = self.server.annot; p = urlparse(self.path).path
         try:
             n = int(self.headers.get('Content-Length', 0))
+            if p == '/api/import_labels' and A is not None:          # raw .twill / .trill bytes (File > Import labels)
+                import tempfile
+                fd, tmp = tempfile.mkstemp(suffix='.twill'); os.close(fd)
+                try:
+                    with open(tmp, 'wb') as f:
+                        left = n
+                        while left > 0: c = self.rfile.read(min(left, 1 << 22)); f.write(c); left -= len(c) if c else left
+                    return self._json(self.server.labels.import_labels(tmp))
+                finally: os.remove(tmp)
             if n > MAX_BODY: return self._json(dict(error='body too large'), 413)
             body = json.loads(self.rfile.read(n) or b'{}')
             if A is None and p not in ('/api/import', '/api/serve', '/api/reveal', '/api/open_folder'): return self._json(dict(error='no dataset open (home screen)'), 404)
@@ -831,6 +921,9 @@ class Handler(BaseHTTPRequestHandler):
             if p == '/api/undo': return self._json(A.undo())
             if p == '/api/export_labels': return self._json(self.server.labels.start_export())
             if p == '/api/pull_xsec': return self._json(start_pull_xsec(self.server))
+            if p == '/api/prefetch_ct': return self._json(self.server.labels.prefetch_all() if not body.get('status') else dict(getattr(self.server.labels, 'pf_all', {}) or {}))
+            if p == '/api/export_tifs':
+                out, n = self.server.labels.make_tifs(); return self._json(dict(dir=out, segments=n))
             if p == '/api/import': return self._start_import(body)
             if p == '/api/reveal':                               # open a folder in the system file manager (the server runs on this machine)
                 import dataset as DS

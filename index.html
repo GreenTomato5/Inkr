@@ -197,6 +197,7 @@
   </div>
   <div class="grp" id="labGrp">
     <button class="t" id="labBtn" title="Labels exactly as the export makes them (P): red = ink, green = background, inside the boxes">Labels<span class="k">P</span></button>
+    <button class="t" id="pullCtBtn" title="Pull CT for all 3D labels: download the scan around every box once (local cache), so every 3D label opens and recalculates in about a second. Do it after boxing, before 3D annotation.">Pull CT</button>
     <label class="s" title="Cutoff offset for the box you are annotating (the last one drawn) and every box you draw next: cut = baseline + this offset, baseline = the box's automatic (Otsu) cutoff (auto) or the ink display cutoff (match ink). Boxes drawn before keep their cutoff. Per-box cut of any box: right-click it, Open in editor">cut <input type="range" id="cut" min="-128" max="128" value="0" step="1" disabled><span id="cutV" style="min-width:96px">0</span></label>
     <button class="t" id="cutAuto" title="Cutoff = each box's automatic (Otsu) cutoff, offset 0, for the box you are annotating and the next ones" disabled>auto</button>
     <button class="t" id="cutInk" title="Match cutoff to ink: the box you are annotating and every next box use the ink display cutoff (ink &ge;) + the cut offset, so the red label covers what is drawn yellow. Earlier boxes keep theirs" disabled>match ink</button>
@@ -1098,6 +1099,7 @@ $('l3dBody').addEventListener('wheel', (e) => {             // Ctrl+wheel = brus
   if (!e.ctrlKey || L3.tool === 'orbit') return; e.preventDefault(); e.stopPropagation(); l3SetBrush(L3.brush * Math.exp(-e.deltaY * 0.003));
 }, { capture: true, passive: false });
 $('l3dX').addEventListener('click', l3Close);
+$('pullCtBtn').addEventListener('click', (e) => { prefetchCT(); e.currentTarget.blur(); });
 $('labBtn').addEventListener('click', (e) => { S.showLab = !S.showLab; setToggle('labBtn', S.showLab); e.currentTarget.blur(); savePrefsSoon(); redraw(); });
 $('cut').addEventListener('input', (e) => { $('cutV').textContent = fmtOff(+e.target.value); });
 $('cut').addEventListener('change', (e) => { setCutOff(+e.target.value); e.target.blur(); });
@@ -1257,6 +1259,41 @@ function drawProbe() {                                  // the marked point on t
   ctx.lineWidth = 3; ctx.strokeStyle = '#fff'; ctx.beginPath(); ctx.arc(u, v, 10, 0, 2 * Math.PI); ctx.stroke();
   ctx.lineWidth = 2; ctx.strokeStyle = '#3d8bff'; ctx.beginPath(); ctx.arc(u, v, 10, 0, 2 * Math.PI); ctx.stroke();
 }
+function importLabels() {                                  // someone's .twill / .trill -> boxes (class, cutoff, name) + brush strokes on THIS strip
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.twill,.trill'; inp.style.display = 'none'; document.body.appendChild(inp);
+  inp.onchange = async () => {
+    const f = inp.files[0]; inp.remove(); if (!f) return;
+    toast(`Importing labels from ${f.name}…`, true);
+    try {
+      const r = await fetch('/api/import_labels', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: f }), j = await r.json();
+      if (!r.ok || j.error) throw new Error(j.error || `HTTP ${r.status}`);
+      await loadBoxes();
+      const extra = (j.boxes_skipped_existing ? `, ${j.boxes_skipped_existing} already here` : '') + (j.problems.length ? `; ${j.problems.length} not placed (${j.problems[0]})` : '');
+      toast(`${f.name}: ${j.boxes_added} box(es) and ${j.strokes_added} brush stroke(s) added${extra}`, !j.problems.length);
+    } catch (e) { toast(`Could not import ${f.name}: ${e.message}`); }
+  };
+  inp.click();
+}
+async function exportTifs() {                             // villa ink_detection layout: <seg>_inklabels.tif + <seg>_supervision_mask.tif + mesh/
+  toast('Exporting TIFs (training folders)… this takes about a minute', true);
+  try {
+    const j = await post('/api/export_tifs', {});
+    if (j.error) { toast('TIF export: ' + j.error); return; }
+    toast(`TIFs written: ${j.segments} segment folder(s) in ${j.dir}`, true); reveal(j.dir);
+  } catch (e) {}
+}
+async function prefetchCT() {                             // fills the local CT cache for every box: each 3D label then opens in ~1-2 s
+  if (!L3.enabled) { toast('3D labels are off for this dataset (no scan URL or meshes)'); return; }
+  if (!confirm(`Pull CT for all 3D labels: download the scan around all ${S.boxes.length} boxes once (kept in the local cache; roughly 30 MB per box, e.g. ~15 GB for 500 boxes)? Every 3D label then opens in about a second. You can keep working meanwhile.`)) return;
+  try { const j = await post('/api/prefetch_ct', {}); if (j.error) { toast(j.error); return; } } catch (e) { return; }
+  const poll = async () => {
+    let j; try { j = await post('/api/prefetch_ct', { status: 1 }); } catch (e) { setTimeout(poll, 5000); return; }
+    if (j.error) { toast('CT download: ' + j.error); return; }
+    if (!j.running) { $('pullCtBtn').textContent = 'Pull CT'; toast(`CT pulled for all ${j.total} boxes (${j.chunks} chunks downloaded): 3D labels are ready`, true); return; }
+    $('pullCtBtn').textContent = `Pull CT ${j.boxes}/${j.total}`; setTimeout(poll, 5000);
+  };
+  setTimeout(poll, 3000);
+}
 async function pullXsec() {                               // share packs ship without the z planes: download them from the public scan
   const mb = XS.info && XS.info.pull_mb;
   if (!confirm(`Download the z cross-section slices for this dataset from the public scan (about ${mb} MB)? You can keep annotating meanwhile.`)) return;
@@ -1286,11 +1323,14 @@ const MENUS = {
     { t: 'Home', f: () => { location.href = INFO.home_url || '/'; }, dis: !INFO.home_url || !!INFO.home },
     { t: 'Open folder…', k: 'Ctrl+Shift+O', f: openFolder },
     { t: 'Import data…', k: 'Ctrl+O', f: openImport },
+    { t: 'Import labels (.twill / .trill)…', f: importLabels, dis: !!INFO.home },
     { t: 'Open dataset…', f: () => toggleSwitch(true), dis: $('batchgrp').style.display === 'none' },
     { t: 'Pull z slices…', f: pullXsec, dis: !!INFO.home || !(XS.info && XS.info.pullable) },
+    { t: 'Pull CT for all 3D labels…', f: prefetchCT, dis: !!INFO.home || !L3.enabled },
     '-',
     { t: 'Export labels as .trill (3D + 2D)', f: exportLabels, dis: !L3.enabled || !!INFO.home },
     { t: 'Export labels as .twill (2D)', f: exportTwill, dis: !!INFO.home },
+    { t: 'Export labels as TIFs (villa training folders)', f: exportTifs, dis: !!INFO.home },
     '-',
     { t: 'Dataset files and folders…', f: openInfo, dis: !!INFO.home },
     { t: 'Show data folder', f: () => reveal(INFO.home ? INFO.lib : INFO.annot) },

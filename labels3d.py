@@ -162,24 +162,96 @@ class Mesh:
 
 
 class CT:
-    """Level-0 CT of the 814 volume (public S3 zarr, zyx uint8), read per box as one block and sampled trilinearly."""
-    def __init__(self, url=CT_URL):
-        import zarr
-        self.a = zarr.open_group(url, mode='r')['0']
+    """Level-0 CT of a public volume (zarr v2, uncompressed or numcodecs-compressed chunks), read per box as one block and sampled
+    trilinearly. Chunks are fetched in parallel straight over HTTP(S) and kept forever in a local disk cache (blosc-zstd; ~/inkr/cache/ct
+    or $INKR_CACHE), so each chunk is downloaded once; the most recent decoded chunks also stay in memory. prefetch() fills the disk cache
+    in the background (3D labels of every box are then instant)."""
+    MEM_CHUNKS = 400                                           # decoded chunks kept in memory (128^3 uint8 = 2 MB each)
 
-    def block(self, lo, hi, margin=24, keep=4):
-        """CT [lo, hi] (xyz). The last `keep` blocks are cached with a margin, so a box edited in the editor (cut, class, a small resize)
-        is recomputed without reading S3 again."""
-        shp = np.array(self.a.shape)[::-1]
-        lo = np.maximum(np.floor(lo).astype(int), 0); hi = np.minimum(np.ceil(hi).astype(int) + 1, shp)
-        if not hasattr(self, '_cache'): self._cache = []
-        for k, (clo, chi, v) in enumerate(self._cache):
-            if np.all(lo >= clo) and np.all(hi <= chi):
-                self._cache.insert(0, self._cache.pop(k)); d0, d1 = lo - clo, hi - clo
-                return v[d0[2]:d1[2], d0[1]:d1[1], d0[0]:d1[0]], lo
-        flo = np.maximum(lo - margin, 0); fhi = np.minimum(hi + margin, shp)
-        v = np.asarray(self.a[flo[2]:fhi[2], flo[1]:fhi[1], flo[0]:fhi[0]]); self._cache.insert(0, (flo, fhi, v)); del self._cache[keep:]
-        d0, d1 = lo - flo, hi - flo; return v[d0[2]:d1[2], d0[1]:d1[1], d0[0]:d1[0]], lo
+    def __init__(self, url=CT_URL, cache_dir=None, threads=24):
+        import hashlib, threading, urllib.request
+        from collections import OrderedDict
+        from numcodecs import Blosc
+        self.url = url.rstrip('/') + '/0'; self.threads = threads
+        base = cache_dir or os.environ.get('INKR_CACHE') or os.path.join(os.path.expanduser('~'), 'inkr', 'cache')
+        self.dir = os.path.join(base, 'ct', hashlib.sha1(self.url.encode()).hexdigest()[:16]); os.makedirs(self.dir, exist_ok=True)
+        mp = os.path.join(self.dir, 'zarray.json')
+        if os.path.exists(mp): meta = json.load(open(mp))
+        else:
+            meta = json.loads(urllib.request.urlopen(self.url + '/.zarray', timeout=60).read())
+            with open(mp + '.tmp', 'w') as f: json.dump(dict(meta, source=self.url), f)
+            os.replace(mp + '.tmp', mp)
+        assert meta['dtype'] in ('|u1', 'uint8'), meta['dtype']
+        self.shape = tuple(meta['shape']); self.C = tuple(meta['chunks']); self.sep = meta.get('dimension_separator', '.')
+        self.fill = meta.get('fill_value') or 0
+        from numcodecs import get_codec
+        self.codec = get_codec(meta['compressor']) if meta.get('compressor') else None
+        self.disk = Blosc(cname='zstd', clevel=3, shuffle=Blosc.BITSHUFFLE)
+        self.mem = OrderedDict(); self.lock = threading.Lock(); self.a = self    # .a.shape kept for old callers
+
+    def _path(self, k): return os.path.join(self.dir, f'{k[0]}_{k[1]}_{k[2]}.blz')
+
+    def _download(self, k):
+        import urllib.request, urllib.error
+        url = self.url + '/' + self.sep.join(map(str, k))
+        for t in range(6):
+            try: raw = urllib.request.urlopen(url, timeout=60).read(); break
+            except urllib.error.HTTPError as e:
+                if e.code in (403, 404): raw = None; break         # missing chunk = fill value
+                time.sleep(1 + 2 * t)
+            except Exception: time.sleep(1 + 2 * t)
+        else: raise RuntimeError(f'CT chunk download failed: {url}')
+        if raw is None: a = None
+        else:
+            if self.codec is not None: raw = self.codec.decode(raw)
+            a = np.frombuffer(raw, np.uint8).reshape(self.C)
+        import threading as _th; p = self._path(k); tmp = p + f'.{os.getpid()}.{_th.get_ident()}.tmp'
+        with open(tmp, 'wb') as f: f.write(b'' if a is None else self.disk.encode(np.ascontiguousarray(a)))
+        os.replace(tmp, p); return a
+
+    def chunk(self, k, keep=True):
+        with self.lock:
+            if k in self.mem: self.mem.move_to_end(k); return self.mem[k]
+        p = self._path(k)
+        if os.path.exists(p):
+            b = open(p, 'rb').read(); a = None if not b else np.frombuffer(self.disk.decode(b), np.uint8).reshape(self.C)
+        else: a = self._download(k)
+        if keep:
+            with self.lock:
+                self.mem[k] = a
+                while len(self.mem) > self.MEM_CHUNKS: self.mem.popitem(last=False)
+        return a
+
+    def keys(self, lo, hi):
+        """Chunk keys (z, y, x) covering the xyz box [lo, hi)."""
+        lo = np.maximum(np.floor(lo).astype(int), 0); hi = np.minimum(np.ceil(hi).astype(int), np.array(self.shape)[::-1])
+        rz, ry, rx = (range(lo[i] // self.C[2 - i], (hi[i] - 1) // self.C[2 - i] + 1) for i in (2, 1, 0))
+        return [(z, y, x) for z in rz for y in ry for x in rx]
+
+    def cached(self, k): return k in self.mem or os.path.exists(self._path(k))
+
+    def prefetch(self, keys, threads=8, stop=None):
+        """Download chunks that are not on disk yet (disk only, not kept in memory). Returns the number fetched."""
+        from concurrent.futures import ThreadPoolExecutor
+        todo = [k for k in keys if not self.cached(k)]
+        def one(k):
+            if stop is not None and stop.is_set(): return 0
+            self.chunk(k, keep=False); return 1
+        with ThreadPoolExecutor(threads) as ex: return sum(ex.map(one, todo))
+
+    def block(self, lo, hi, margin=2, keep=None):
+        """CT [lo, hi] (xyz) as a zyx uint8 array and its xyz origin."""
+        from concurrent.futures import ThreadPoolExecutor
+        shp = np.array(self.shape)[::-1]
+        lo = np.maximum(np.floor(lo).astype(int) - margin, 0); hi = np.minimum(np.ceil(hi).astype(int) + 1 + margin, shp)
+        out = np.full((hi[2] - lo[2], hi[1] - lo[1], hi[0] - lo[0]), self.fill, np.uint8); ks = self.keys(lo, hi); C = self.C
+        with ThreadPoolExecutor(self.threads) as ex: arrs = list(ex.map(self.chunk, ks))
+        for (kz, ky, kx), a in zip(ks, arrs):
+            if a is None: continue
+            z0, y0, x0 = kz * C[0], ky * C[1], kx * C[2]
+            za, zb = max(z0, lo[2]), min(z0 + C[0], hi[2]); ya, yb = max(y0, lo[1]), min(y0 + C[1], hi[1]); xa, xb = max(x0, lo[0]), min(x0 + C[2], hi[0])
+            out[za - lo[2]:zb - lo[2], ya - lo[1]:yb - lo[1], xa - lo[0]:xb - lo[0]] = a[za - z0:zb - z0, ya - y0:yb - y0, xa - x0:xb - x0]
+        return out, lo
 
     @staticmethod
     def sample(v, lo, pts):
@@ -220,21 +292,10 @@ class Labeler:
         if t is None: raise ValueError('box is not on a turn')
         T = t['turn']
         if not self.has_mesh(T): raise ValueError(f'no flattened mesh for {T} at {self.mesh_dir(T)}')
-        M = self.mesh(T)
-        ink = np.asarray(S.arr['ink'][0][y0:y1, x0:x1]) if S.has_ink else np.zeros((y1 - y0, x1 - x0), np.uint8)
-        ctp = np.asarray(S.arr['ct'][0][y0:y1, x0:x1])
+        g = self.geometry(box, t)                                   # cached per box position: a class / cutoff / paint change skips it
+        ink, ctp, u, v, rr, cc, P, N, E, ok = (g[k] for k in ('ink', 'ctp', 'u', 'v', 'rr', 'cc', 'P', 'N', 'E', 'ok'))
         cut, auto = box_cut(S, box) if box['cls'] != 'noink' and box.get('src', 'cut') == 'cut' else (None, None)
         lab = label2d(S, box, cut=cut, ink=ink, ct=ctp, edge_ignore=p['edge_ignore'])
-        # strip px -> turn image px -> node (image px / 4; flipped turns mirrored)
-        yy, xx = np.mgrid[y0:y1, x0:x1]; u = (t['x0'] + t['w'] - 1 - xx) if t.get('flipped') else (xx - t['x0']); v = yy - t['y0']
-        ppn = float(t.get('px_per_node', 4.0)); rr = (v + p['px_offset']) / ppn; cc = (u + p['px_offset']) / ppn      # 4 on 814 / 841, 20 on 0139's segments
-        P, N, E, ok = M.sample(rr.ravel(), cc.ravel()); ok = ok.reshape(lab.shape); P = P.reshape(lab.shape + (3,)); N = N.reshape(lab.shape + (3,)); E = E.reshape(lab.shape + (3,))
-        # ink side = outward: away from the turn's centre (mean x, y of the full winding over the box's rows +- 60 nodes)
-        r_lo, r_hi = max(0, int(rr.min()) - 60), min(M.V.shape[0], int(rr.max()) + 61); Vs = M.V[r_lo:r_hi]
-        cen = M.X[r_lo:r_hi][Vs][:, :2].mean(0) if Vs.any() else M.X[M.V][:, :2].mean(0)
-        sgn = np.sign(((P[..., :2] - cen) * N[..., :2]).sum(-1)); sgn[sgn == 0] = 1
-        if p['ink_side'] == 'inward': sgn = -sgn                          # normal = the ink side (see the module doc)
-        N = N * sgn[..., None]
         lab[~ok] = 0
         sel = lab > 0; nlab = int(sel.sum())
         pap = (ctp > 0) & ok
@@ -251,60 +312,111 @@ class Labeler:
                 d = os.path.join(out_dir, f'box_{box.get("id", "x")}'); os.makedirs(d, exist_ok=True)
                 for f in ('labels3d.npz', 'check.png'):
                     if os.path.exists(os.path.join(d, f)): os.remove(os.path.join(d, f))
-                np.savez_compressed(os.path.join(d, 'view.npz'), **self.view_points(A)); st['view_only'] = True
+                np.savez(os.path.join(d, 'view.npz'), **self.view_points(A)); st['view_only'] = True
                 with open(os.path.join(d, 'stats.json'), 'w') as f: json.dump(st, f, indent=1)
             return st, None
-        # ---- node fields over the box (the mesh's 4-vox nodes): CT profile along the outward normal -> back of our sheet and the void in
-        #      front; verso face (fibres), next winding; 3 x 3 node median; then bilinear per pixel
+        G = self.geometry_fields(g, log)
+        if G is None: st.update(vox_ink=0, vox_bg=0, note='no mesh nodes under the box'); return st, None
+        face, front, backp = G['face'], G['front'], G['backp']
+        Pc, Nc, Lc = P[sel], N[sel], lab[sel]
+        st['mapping_check'] = G['mapping_check']; st['void_threshold'] = G['thr']; st['verso'] = G['fst']; st['next_winding'] = G['nst']
+        st['nodes_stop'] = G['nodes_stop']; st['back'] = G['back_pct']
+        st['face'] = self._pct(face[sel]); st['front'] = self._pct(front[sel]); st['thickness'] = self._pct((front - face)[sel])
+        bg_end = front if p['bg_front'] == 'void' else np.clip(np.zeros_like(front), face, front)
+        end = np.where(lab == 2, front, bg_end); st['ink_height'] = self._pct(front[lab == 2]); st['bg_height'] = self._pct(bg_end[lab == 1])
+        vox, val = self._rasterise(Pc, Nc, face[sel], end[sel], Lc)
+        st['vox_ink'] = int((val == 1).sum()); st['vox_bg'] = int((val == 0).sum())
+        st['z_range'] = [int(vox[:, 0].min()), int(vox[:, 0].max())] if len(vox) else None
+        st['seconds'] = round(time.time() - t0, 2)
+        arrays = dict(lab=lab, vox=vox, val=val, P=P, N=N, E=E, ok=ok, face=face, front=front, end=end, back=backp, sel=sel, pap=pap,
+                      vol_box=(G['lo'], G['hi']), fib=G['fib'], thr=G['thr'], u=u.astype(np.float32), v=v.astype(np.float32))
+        arrays['view'] = self.view_points(arrays)
+        if out_dir: self.write(box, st, arrays, out_dir, ink, ctp)
+        return st, arrays
+
+    def geometry(self, box, t):
+        """Everything of a box that does not depend on its class / cutoff / paint: strip crops, pixel -> mesh mapping (P, N, E, ok) and,
+        computed on first need (geometry_fields), the CT-derived node fields. Cached for the last 24 box positions."""
+        from collections import OrderedDict
+        x0, y0, x1, y1 = (int(box[k]) for k in ('x0', 'y0', 'x1', 'y1')); T = t['turn']; md = self.mesh_dir(T)
+        key = (T, x0, y0, x1, y1, json.dumps(self.p, sort_keys=True), md, os.path.getmtime(os.path.join(md, 'x.tif')))
+        if not hasattr(self, '_geo'): self._geo = OrderedDict()
+        if key in self._geo: self._geo.move_to_end(key); return self._geo[key]
+        p = self.p; S = self.s; M = self.mesh(T)
+        ink = np.asarray(S.arr['ink'][0][y0:y1, x0:x1]) if S.has_ink else np.zeros((y1 - y0, x1 - x0), np.uint8)
+        ctp = np.asarray(S.arr['ct'][0][y0:y1, x0:x1])
+        # strip px -> turn image px -> node (image px / px_per_node; flipped turns mirrored)
+        yy, xx = np.mgrid[y0:y1, x0:x1]; u = (t['x0'] + t['w'] - 1 - xx) if t.get('flipped') else (xx - t['x0']); v = yy - t['y0']
+        ppn = float(t.get('px_per_node', 4.0)); rr = (v + p['px_offset']) / ppn; cc = (u + p['px_offset']) / ppn      # 4 on 814 / 841, 20 on 0139's segments
+        shp = ctp.shape
+        P, N, E, ok = M.sample(rr.ravel(), cc.ravel()); ok = ok.reshape(shp); P = P.reshape(shp + (3,)); N = N.reshape(shp + (3,)); E = E.reshape(shp + (3,))
+        r_lo, r_hi = max(0, int(rr.min()) - 60), min(M.V.shape[0], int(rr.max()) + 61); Vs = M.V[r_lo:r_hi]
+        cen = M.X[r_lo:r_hi][Vs][:, :2].mean(0) if Vs.any() else M.X[M.V][:, :2].mean(0)
+        sgn = np.sign(((P[..., :2] - cen) * N[..., :2]).sum(-1)); sgn[sgn == 0] = 1
+        if p['ink_side'] == 'inward': sgn = -sgn                          # normal = the ink side (see the module doc)
+        N = N * sgn[..., None]
+        g = dict(T=T, M=M, cen=cen, ink=ink, ctp=ctp, u=u, v=v, rr=rr, cc=cc, P=P, N=N, E=E, ok=ok, fields=None)
+        self._geo[key] = g
+        while len(self._geo) > 24: self._geo.popitem(last=False)
+        return g
+
+    def node_window(self, g):
+        """Mesh nodes under the box (ink-side normals) and the xyz bounds of the CT the box needs (all mapped pixels and nodes +- depth)."""
+        p = self.p; M = g['M']; rr, cc = g['rr'], g['cc']
         nr0, nr1 = max(0, int(np.floor(rr.min())) - 1), min(M.V.shape[0], int(np.ceil(rr.max())) + 2)
         nc0, nc1 = max(0, int(np.floor(cc.min())) - 1), min(M.V.shape[1], int(np.ceil(cc.max())) + 2)
         NV = M.V[nr0:nr1, nc0:nc1]; NN = M.N[nr0:nr1, nc0:nc1].copy(); NP = M.X[nr0:nr1, nc0:nc1]
-        s2 = np.sign(((NP[..., :2] - cen) * NN[..., :2]).sum(-1)); s2[s2 == 0] = 1
+        s2 = np.sign(((NP[..., :2] - g['cen']) * NN[..., :2]).sum(-1)); s2[s2 == 0] = 1
         if p['ink_side'] == 'inward': s2 = -s2
         NN *= s2[..., None]
         Pn, Nn, En = NP[NV], NN[NV], M.er[nr0:nr1, nc0:nc1][NV]
-        if len(Pn) == 0: st.update(vox_ink=0, vox_bg=0, note='no mesh nodes under the box'); return st, None
-        Pc, Nc, Lc = P[sel], N[sel], lab[sel]
+        Pk, Nk = g['P'][g['ok']], g['N'][g['ok']]
         tmin, tmax = -p['max_back'] - 4, p['max_front'] + 4
-        ends = np.concatenate([Pn + tmin * Nn, Pn + tmax * Nn, Pc + tmin * Nc, Pc + tmax * Nc]); lo, hi = ends.min(0) - 2, ends.max(0) + 2
+        ends = np.concatenate([Pn + tmin * Nn, Pn + tmax * Nn, Pk + tmin * Nk, Pk + tmax * Nk]) if len(Pn) else np.zeros((0, 3))
+        lo, hi = (ends.min(0) - 2, ends.max(0) + 2) if len(ends) else (None, None)
+        return dict(nr0=nr0, nc0=nc0, NV=NV, Pn=Pn, Nn=Nn, En=En, lo=lo, hi=hi)
+
+    def geometry_fields(self, g, log=print):
+        """CT profile along the ink-side normal at the box's mesh nodes -> back of the sheet and the void in front; verso face (fibres);
+        next winding; 3 x 3 node median; bilinear per pixel. Stored in the geometry entry (one CT read per box position)."""
+        if g['fields'] is not None: return g['fields']
+        p = self.p; W = self.node_window(g); Pn, Nn, En, NV, nr0, nc0, lo, hi = (W[k] for k in ('Pn', 'Nn', 'En', 'NV', 'nr0', 'nc0', 'lo', 'hi'))
+        if len(Pn) == 0: return None
         nbytes = float(np.prod(hi - lo + 1))
         if nbytes > 1.2e9: raise ValueError(f'box too large for one CT block ({nbytes / 1e9:.1f} GB): split it')
-        tc = time.time(); vol, vlo = self.ct().block(lo, hi); log(f'  CT block {vol.shape} read in {time.time() - tc:.1f}s')
-        st['mapping_check'] = self._map_check(vol, vlo, P, N, ok, ctp)
+        tc = time.time(); vol, vlo = self.ct().block(lo, hi); log(f'  CT block {vol.shape} in {time.time() - tc:.2f}s')
+        mc = self._map_check(vol, vlo, g['P'], g['N'], g['ok'], g['ctp'])
         stp = p['step']; ts = np.arange(-p['max_back'], p['max_front'] + 1e-6, stp); i0 = int(np.argmin(np.abs(ts)))
-        prof = np.stack([CT.sample(vol, vlo, Pn + q * Nn) for q in ts], 1)
+        prof = np.stack([CT.sample(vol, vlo, Pn + q * Nn) for q in ts], 1); del vol
         thr = otsu(np.clip(prof, 0, 255)); thr = 0 if thr is None else thr; void = prof < thr
         fw = void[:, i0 + 1:-1] & void[:, i0 + 2:]; hf = fw.any(1); front_void = np.where(hf, ts[i0 + 1 + fw.argmax(1)] - stp, p['max_front'])
         rv = void[:, :i0][:, ::-1]; bw = rv[:, :-1] & rv[:, 1:]; hb = bw.any(1); back = np.where(hb, ts[i0 - 1 - bw.argmax(1)] + stp, -p['max_back'])
         in_void = void[:, i0] & (void[:, i0 - 1] | void[:, i0 + 1])                     # the surface itself sits in a gap
         front_void = np.where(in_void, stp, front_void); back = np.where(in_void, -stp, np.minimum(back, -stp))
         face_f, fst, fib = self._verso_face(Pn, Nn, En, back, lo, hi)
-        front_w, nst = self._next_winding(T, Pn, Nn, ts[ts > 0])
+        front_w, nst = self._next_winding(g['T'], Pn, Nn, ts[ts > 0])
         have = np.isfinite(face_f)
         fill = float(np.median(face_f[have])) if have.sum() >= 5 else p['default_face']
         fst['fill_face'] = round(fill, 2); fst['fill_source'] = 'box median' if have.sum() >= 5 else 'default'; fst['nodes_with_fibres'] = int(have.sum()); fst['nodes'] = int(len(Pn))
         face_n = np.clip(np.where(have, face_f, fill), -p['verso_window'], -1.0); face_n = np.where(in_void, -stp, face_n)
         front_n = np.maximum(np.minimum(front_void, front_w), stp)
         why = np.where(in_void, 3, np.where(front_w < front_void, 2, np.where(hf, 1, 0)))
-        G = lambda a: self._grid(a, NV)
-        Fg, Rg, Bg = G(face_n), G(front_n), G(back)
-        smp = lambda g: map_coordinates(g, [rr - nr0, cc - nc0], order=1, mode='nearest')
+        Gd = lambda a: self._grid(a, NV)
+        Fg, Rg, Bg = Gd(face_n), Gd(front_n), Gd(back)
+        smp = lambda q: map_coordinates(q, [g['rr'] - nr0, g['cc'] - nc0], order=1, mode='nearest')
         face, front, backp = smp(Fg), smp(Rg), smp(Bg)
         face = np.clip(face, -p['max_back'], -stp); front = np.maximum(front, stp)
-        st['void_threshold'] = int(thr); st['verso'] = fst; st['next_winding'] = nst
-        st['nodes_stop'] = dict(void=int((why == 1).sum()), next_winding=int((why == 2).sum()), max=int((why == 0).sum()), surface_in_gap=int((why == 3).sum()))
-        st['back'] = self._pct(back); st['face'] = self._pct(face[sel]); st['front'] = self._pct(front[sel]); st['thickness'] = self._pct((front - face)[sel])
-        bg_end = front if p['bg_front'] == 'void' else np.clip(np.zeros_like(front), face, front)
-        end = np.where(lab == 2, front, bg_end); st['ink_height'] = self._pct(front[lab == 2]); st['bg_height'] = self._pct(bg_end[lab == 1])
-        vox, val = self._rasterise(Pc, Nc, face[sel], end[sel], Lc)
-        st['vox_ink'] = int((val == 1).sum()); st['vox_bg'] = int((val == 0).sum())
-        st['z_range'] = [int(vox[:, 0].min()), int(vox[:, 0].max())] if len(vox) else None
-        st['seconds'] = round(time.time() - t0, 1)
-        arrays = dict(lab=lab, vox=vox, val=val, P=P, N=N, E=E, ok=ok, face=face, front=front, end=end, back=backp, sel=sel, pap=pap, vol=vol, vlo=vlo, fib=fib, thr=thr,
-                      u=(u - 0).astype(np.float32), v=v.astype(np.float32))
-        arrays['view'] = self.view_points(arrays)
-        if out_dir: self.write(box, st, arrays, out_dir, ink, ctp)
-        return st, arrays
+        g['fields'] = dict(face=face, front=front, backp=backp, thr=int(thr), fst=fst, nst=nst, fib=fib, mapping_check=mc, lo=lo, hi=hi, back_pct=self._pct(back),
+                           nodes_stop=dict(void=int((why == 1).sum()), next_winding=int((why == 2).sum()), max=int((why == 0).sum()), surface_in_gap=int((why == 3).sum())))
+        return g['fields']
+
+    def ct_keys(self, box):
+        """CT chunk keys a box's 3D label reads (for prefetch)."""
+        x0, x1 = int(box['x0']), int(box['x1'])
+        t = next((t for t in self.s.turns if t['x0'] <= (x0 + x1) / 2 < t['x0'] + t['w']), None)
+        if t is None or not self.has_mesh(t['turn']): return []
+        W = self.node_window(self.geometry(box, t))
+        return self.ct().keys(W['lo'] - 2, W['hi'] + 3) if W['lo'] is not None else []
 
     @staticmethod
     def _grid(a, NV):
@@ -422,12 +534,30 @@ class Labeler:
     # -------------------------------------------------------------------------------------------------------------------------- outputs
     def write(self, box, st, A, out_dir, ink, ctp):
         d = os.path.join(out_dir, f'box_{box.get("id", "x")}'); os.makedirs(d, exist_ok=True)
-        lab = A['lab']; Image.fromarray(np.where(lab == 2, 255, np.where(lab == 1, 128, 0)).astype(np.uint8)).save(os.path.join(d, 'label2d.png'))
-        V = A['view']; np.savez_compressed(os.path.join(d, 'view.npz'), **V)
-        np.savez_compressed(os.path.join(d, 'labels3d.npz'), zyx=A['vox'], v=A['val'], box=np.array([st['box']['x0'], st['box']['y0'], st['box']['x1'], st['box']['y1']]),
-                            turn=st['turn'], cls=st['box']['cls'])
-        self.check_image(box, st, A, ink, ctp).save(os.path.join(d, 'check.png'), optimize=True)
+        lab = A['lab']; V = A['view']
+        self.flush(d)                                          # an older background write of this box must not land after this one
+        np.savez(os.path.join(d, 'view.npz'), **V)             # what the 3D editor opens: written now, uncompressed (fast)
+        for f in ('labels3d.npz', 'check.png'):                # stale until the background write below replaces them
+            if os.path.exists(os.path.join(d, f)): os.remove(os.path.join(d, f))
+        box_arr = np.array([st['box']['x0'], st['box']['y0'], st['box']['x1'], st['box']['y1']])
+        def slow():                                            # label2d.png, labels3d.npz (export input), check.png: after the response
+            Image.fromarray(np.where(lab == 2, 255, np.where(lab == 1, 128, 0)).astype(np.uint8)).save(os.path.join(d, 'label2d.png'))
+            np.savez_compressed(os.path.join(d, 'labels3d.npz.tmp.npz'), zyx=A['vox'], v=A['val'], box=box_arr, turn=st['turn'], cls=st['box']['cls'])
+            os.replace(os.path.join(d, 'labels3d.npz.tmp.npz'), os.path.join(d, 'labels3d.npz'))
+            self.check_image(box, st, A, ink, ctp).save(os.path.join(d, 'check.png.tmp.png'), optimize=False)
+            os.replace(os.path.join(d, 'check.png.tmp.png'), os.path.join(d, 'check.png'))
         with open(os.path.join(d, 'stats.json'), 'w') as f: json.dump(st, f, indent=1)
+        if not hasattr(self, '_bg'):
+            from concurrent.futures import ThreadPoolExecutor
+            self._bg = ThreadPoolExecutor(1); self._bg_jobs = {}
+        self._bg_jobs[d] = self._bg.submit(slow)
+
+    def flush(self, d=None):
+        """Wait for background writes (all, or of one box folder). Call before reading labels3d.npz (export / merge)."""
+        jobs = getattr(self, '_bg_jobs', {})
+        for k in ([d] if d else list(jobs)):
+            f = jobs.pop(k, None)
+            if f is not None: f.result()
 
     def check_image(self, box, st, A, ink, ctp, rows=(0.25, 0.5, 0.75)):
         """Top: strip crop (CT + ink | label: red ink, green background). Below: normal sections at 3 box rows (ink side = up; 1 px column
@@ -446,7 +576,7 @@ class Labeler:
         dt = ImageDraw.Draw(top)
         for fr in rows: y = int(fr * (h - 1)) * k + k // 2; dt.line([(0, y), (6, y)], fill=(80, 160, 255)); dt.line([(w * k, y), (w * k + 6, y)], fill=(80, 160, 255))
         top = np.asarray(top)
-        tq = np.arange(-p['max_back'] - 4, p['max_front'] + 4 + 1e-6, 0.5); vol, vlo = A['vol'], A['vlo']; secs = []
+        tq = np.arange(-p['max_back'] - 4, p['max_front'] + 4 + 1e-6, 0.5); vol, vlo = self.ct().block(*A['vol_box']); secs = []
         ys = lambda q: (len(tq) - 1 - (q - tq[0]) / 0.5) * 3 + 1 + 8
         for fr in rows:
             r = int(fr * (h - 1)); P, N, ok = A['P'][r], A['N'][r], A['ok'][r]
