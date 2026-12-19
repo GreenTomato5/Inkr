@@ -54,3 +54,22 @@ jobs:
           path: |
             dist/*.zip
             dist/*.tar.gz
+  release:
+    # On a v* tag: one GitHub release with the three apps attached (the per-run artifacts above expire; the release does not).
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: apps
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la apps
+          gh release create "$GITHUB_REF_NAME" apps/* --repo "$GITHUB_REPOSITORY" --title "inkr $GITHUB_REF_NAME" --verify-tag \
+            --notes "inkr $GITHUB_REF_NAME: download the app for your system below and run it (no install). The builds are unsigned: Windows shows 'More info > Run anyway'; on macOS right-click the app > Open the first time. Datasets open with File > Open folder."
