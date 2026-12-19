@@ -144,9 +144,10 @@ class Mesh:
         self.V = (X[..., 0] > 0) & (X[..., 1] > 0) & (X[..., 2] > 0); self.X = X; self.d = d
         if not self.V.any(): raise ValueError(f'empty mesh {d}')
         idx = distance_transform_edt(~self.V, return_distances=False, return_indices=True)   # invalid nodes -> nearest valid (for gradients only)
-        Xf = X[idx[0], idx[1]]; gr = np.gradient(Xf, axis=0); gc = np.gradient(Xf, axis=1)
+        Xf = X[idx[0], idx[1]]; del X, idx; gr = np.gradient(Xf, axis=0); gc = np.gradient(Xf, axis=1)
         nrm = lambda a: a / np.maximum(np.linalg.norm(a, axis=-1, keepdims=True), 1e-9)
-        self.er, self.ec = nrm(gr), nrm(gc); self.N = nrm(np.cross(gc, gr)); self.Xf = Xf
+        self.er = nrm(gr); self.N = nrm(np.cross(gc, gr)); del gr, gc
+        self.Xf = self.X = Xf                                   # one copy: X was only ever read at valid nodes, where it equals Xf
 
     def sample(self, r, c):
         """Bilinear xyz / normal / row direction at fractional nodes (r, c); ok = all four corners valid (else the nearest valid node)."""
@@ -166,7 +167,7 @@ class CT:
     trilinearly. Chunks are fetched in parallel straight over HTTP(S) and kept forever in a local disk cache (blosc-zstd; ~/inkr/cache/ct
     or $INKR_CACHE), so each chunk is downloaded once; the most recent decoded chunks also stay in memory. prefetch() fills the disk cache
     in the background (3D labels of every box are then instant)."""
-    MEM_CHUNKS = 400                                           # decoded chunks kept in memory (128^3 uint8 = 2 MB each)
+    MEM_CHUNKS = 256                                           # decoded chunks kept in memory (128^3 uint8 = 2 MB each)
 
     def __init__(self, url=CT_URL, cache_dir=None, threads=24):
         import hashlib, threading, urllib.request
@@ -277,7 +278,7 @@ class Labeler:
     def mesh(self, T):
         if T not in self._mesh:
             self._mesh[T] = Mesh(self.mesh_dir(T))
-            while len(self._mesh) > 12: self._mesh.pop(next(iter(self._mesh)))
+            while len(self._mesh) > 6: self._mesh.pop(next(iter(self._mesh)))      # 841 meshes are ~0.6 GB each
         return self._mesh[T]
 
     def ct(self):
@@ -355,14 +356,14 @@ class Labeler:
         sgn = np.sign(((P[..., :2] - cen) * N[..., :2]).sum(-1)); sgn[sgn == 0] = 1
         if p['ink_side'] == 'inward': sgn = -sgn                          # normal = the ink side (see the module doc)
         N = N * sgn[..., None]
-        g = dict(T=T, M=M, cen=cen, ink=ink, ctp=ctp, u=u, v=v, rr=rr, cc=cc, P=P, N=N, E=E, ok=ok, fields=None)
+        g = dict(T=T, cen=cen, ink=ink, ctp=ctp, u=u, v=v, rr=rr, cc=cc, P=P, N=N, E=E, ok=ok, fields=None)
         self._geo[key] = g
         while len(self._geo) > 24: self._geo.popitem(last=False)
         return g
 
     def node_window(self, g):
         """Mesh nodes under the box (ink-side normals) and the xyz bounds of the CT the box needs (all mapped pixels and nodes +- depth)."""
-        p = self.p; M = g['M']; rr, cc = g['rr'], g['cc']
+        p = self.p; M = self.mesh(g['T']); rr, cc = g['rr'], g['cc']
         nr0, nr1 = max(0, int(np.floor(rr.min())) - 1), min(M.V.shape[0], int(np.ceil(rr.max())) + 2)
         nc0, nc1 = max(0, int(np.floor(cc.min())) - 1), min(M.V.shape[1], int(np.ceil(cc.max())) + 2)
         NV = M.V[nr0:nr1, nc0:nc1]; NN = M.N[nr0:nr1, nc0:nc1].copy(); NP = M.X[nr0:nr1, nc0:nc1]
