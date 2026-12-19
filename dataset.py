@@ -343,7 +343,9 @@ def import_dataset(src, name=None, scroll=None, volume=None, copy=False, log=pri
                                                              y1=t['y0'] + b['turn_box'][3], src='labels', name=b.get('name')).items() if v is not None}) for b in mb if b['turn_box'][2] > b['turn_box'][0]]
                 else: boxes += starter_boxes(t['lab'], t['x0'], t['y0'], t['area'])
         g.attrs['values'] = dict(none=0, background=1, ink=2)
-    rel = lambda p: os.path.relpath(p, HERE)                      # dataset.json: for display only
+    def rel(p):                                                   # dataset.json: for display only
+        try: return os.path.relpath(p, HERE)
+        except ValueError: return os.path.abspath(p)              # Windows: another drive than the app (no relative path exists)
     lay = dict(turns=[{k: t[k] for k in ('turn', 'name', 'x0', 'y0', 'h', 'w', 'px_per_node', 'flipped', 'ring')} for t in turns], width=W, height=H, px_um=9.362,
                inked_turns=inked, note=f'imported by dataset.py from {src}: strip px (X, Y) -> segment image px (X - x0, Y - y0); image px / px_per_node = mesh node')
     json.dump(lay, open(os.path.join(S, 'layout.json'), 'w'), indent=1)
