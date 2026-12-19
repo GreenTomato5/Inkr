@@ -122,6 +122,7 @@ Open it with inkr: File > Open folder > this folder. The z cross-section slices 
 Scan: {ds['volume']}
 Packed {ds['packed']}.
 """)
+    scrub(O, log)
     log(f'PACK_OK {O}: {du(O) / 1e9:.2f} GB, {time.time() - t0:.0f} s')
     if a.archive:
         arc = O.rstrip('/') + '.zip'; base = os.path.dirname(O.rstrip('/')); t1 = time.time()
@@ -133,6 +134,24 @@ Packed {ds['packed']}.
                     stored = '.zarr' + os.sep in p and not f.startswith('.')            # zarr chunks: already blosc-compressed
                     z.write(p, rel, compress_type=zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED, compresslevel=None if stored else 6)
         os.replace(arc + '.part', arc); log(f'ARCHIVE_OK {arc} {os.path.getsize(arc) / 1e9:.2f} GB, {time.time() - t1:.0f} s')
+
+
+import re as _re
+_HOME_PATH = _re.compile(r'(?:/home/[^/\s"\']+|/Users/[^/\s"\']+|/root|[A-Za-z]:\\\\Users\\\\[^\\"\']+)(?:[/\\][^\s"\',;|)]*)?')
+def scrub(pack, log=print):
+    """Remove local paths (home folders) from every text file of a pack (.json, .jsonl, .txt, .zattrs, .zgroup): each path becomes its last
+    component. Files are rewritten through a temp file + rename, so hard links into the source data are never modified."""
+    n = 0
+    for root, dirs, files in os.walk(pack):
+        for f in files:
+            if not (f.endswith(('.json', '.jsonl', '.txt')) or f in ('.zattrs', '.zgroup')): continue
+            p = os.path.join(root, f)
+            try: t = open(p, encoding='utf-8').read()
+            except (UnicodeDecodeError, OSError): continue
+            t2 = _HOME_PATH.sub(lambda m: os.path.basename(m.group(0).replace('\\\\', '/').replace('\\', '/').rstrip('/')), t)
+            if t2 != t:
+                tmp = p + '.scrub'; open(tmp, 'w', encoding='utf-8').write(t2); os.replace(tmp, p); n += 1
+    log(f'  scrubbed local paths in {n} files'); return n
 
 
 def zip_tree(z, src, arc_root):
@@ -158,4 +177,5 @@ def bundle(out_zip, packs, top='inkr_packs'):
 
 if __name__ == '__main__':
     if len(sys.argv) > 2 and sys.argv[1] == 'bundle': bundle(sys.argv[2], sys.argv[3:])   # make_pack.py bundle OUT.zip PACK_DIR ...
+    elif len(sys.argv) > 2 and sys.argv[1] == 'scrub': [scrub(p) for p in sys.argv[2:]]   # make_pack.py scrub PACK_DIR ...
     else: main()
