@@ -2,7 +2,7 @@
 """migrate_annot.py OLD_ANNOT NEW_STRIP NEW_ANNOT : carry an annotation log over to a rebuilt strip whose turns moved (more turns added,
 rows re-aligned). Edits are strip pixels, so every op is moved by the shift of the turn it lies on: old placement from
 OLD_ANNOT/layout_sig.json (recorded by the server when the edits were made), new placement from NEW_STRIP/layout.json.
-  box, rect      : the turn under the box centre;   stroke : each point by the turn under it
+  box, rect      : the turn under the box centre;   stroke, lstroke, paint : each point by the turn under it
   box_set        : coordinates by the turn of the box it changes;   box_del : unchanged
 A turn that is missing in the new strip, or whose size / flip changed, cannot be carried: its ops (and box_set / box_del / undo events
 that refer to them) are dropped and listed. Event ids are kept. OLD_ANNOT is only read. NEW_ANNOT must not exist or be empty.
@@ -49,7 +49,7 @@ def main():
             else:
                 dx, dy = shift[T]; op.update(x0=op['x0'] + dx, x1=op['x1'] + dx, y0=op['y0'] + dy, y1=op['y1'] + dy)
                 if k == 'box': box_turn[i] = T
-        elif k == 'stroke':
+        elif k in ('stroke', 'lstroke', 'paint'):                 # mask strokes, 3D label-brush strokes, ink-brush strokes: point by point
             pts = []
             for x, y in op['pts']:
                 T = turn_index(old, x)

@@ -148,6 +148,9 @@ class Mesh:
         nrm = lambda a: a / np.maximum(np.linalg.norm(a, axis=-1, keepdims=True), 1e-9)
         self.er = nrm(gr); self.N = nrm(np.cross(gc, gr)); del gr, gc
         self.Xf = self.X = Xf                                   # one copy: X was only ever read at valid nodes, where it equals Xf
+        # 12-21: kept as float32 (0.001 vox precision at z 18000): float64 xyz + normals + row dirs made each cached 1451 / 841 mesh ~0.6 GB, and
+        # three open strips swapped the 30 GB laptop. Callers interpolate with float64 weights, so their results stay float64.
+        self.Xf = self.X = self.X.astype(np.float32); self.N = self.N.astype(np.float32); self.er = self.er.astype(np.float32)
 
     def sample(self, r, c):
         """Bilinear xyz / normal / row direction at fractional nodes (r, c); ok = all four corners valid (else the nearest valid node)."""
@@ -278,7 +281,7 @@ class Labeler:
     def mesh(self, T):
         if T not in self._mesh:
             self._mesh[T] = Mesh(self.mesh_dir(T))
-            while len(self._mesh) > 6: self._mesh.pop(next(iter(self._mesh)))      # 841 meshes are ~0.6 GB each
+            while len(self._mesh) > 3: self._mesh.pop(next(iter(self._mesh)))      # 12-21: 3 (was 6); float32 meshes ~0.3 GB each (841 / 1451)
         return self._mesh[T]
 
     def ct(self):
@@ -638,7 +641,17 @@ def read_boxes(annot_dir):
             except ValueError: continue
             if ev.get('t') == 'op': i = int(ev['id']); ops[i] = ev['op']; alive[i] = True; order.append(i)
             elif ev.get('t') == 'undo' and int(ev['id']) in alive: alive[int(ev['id'])] = False
-    return replay_boxes([(i, ops[i]) for i in order if alive[i]])
+    boxes = replay_boxes([(i, ops[i]) for i in order if alive[i]])
+    # 12-23: attach the label-brush strokes ('lstroke') to every box they touch, as the annotator server does (server.Annot.boxes):
+    # without them a box's label is only the ink-map cutoff (the exports missed the user's ink / background corrections).
+    strokes = [(i, ops[i]) for i in order if alive[i] and ops[i].get('kind') == 'lstroke']
+    bbs = []
+    for i, o in strokes:
+        p = np.asarray(o['pts'], float).reshape(-1, 2); r = float(o['r']); bbs.append((p[:, 0].min() - r, p[:, 1].min() - r, p[:, 0].max() + r, p[:, 1].max() + r))
+    for b in boxes:
+        pt = [dict(id=i, mode=o['mode'], r=o['r'], pts=o['pts']) for (i, o), bb in zip(strokes, bbs) if bb[0] < b['x1'] and bb[2] > b['x0'] and bb[1] < b['y1'] and bb[3] > b['y0']]
+        if pt: b['paint'] = pt
+    return boxes
 
 
 def merge(out_dir, box_ids):

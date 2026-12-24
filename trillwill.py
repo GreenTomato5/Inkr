@@ -64,11 +64,28 @@ def turn_labels(strip, boxes, label2d, cut):
     return out, recs
 
 
-def write(path, strip, boxes, label2d, cut, mesh_dir=None, info=None, vox=None):
-    """Write a .twill (vox None) or .trill (vox = dict(zyx, v, params...)) file. strip: server.Strip (turns, arr['ct'/'ink'] level 0)."""
+def write(path, strip, boxes, label2d, cut, mesh_dir=None, info=None, vox=None, painted=None):
+    """Write a .twill (vox None) or .trill (vox = dict(zyx, v, params...)) file. strip: server.Strip (turns, arr['ct'/'ink'] level 0).
+    painted (ink brush): dict(turns={T: bool (h, w) turn px}, strokes=[(id, op)]) -> certain ink, written as one extra tile per turn
+    (labels/<T>/painted.png, ct/ and ink/ crops alike; manifest turns[T].tiles box 'painted') + manifest paint_strokes in turn px."""
     t0 = time.time(); labs, recs = turn_labels(strip, boxes, label2d, cut); T = {t['turn']: t for t in strip.turns}
+    P = dict((painted or {}).get('turns') or {}); PB = (painted or {}).get('bg') or {}
+    for name, M in P.items():                                                # painted ink overrides background (assignment, as in the strip)
+        if name not in labs: labs[name] = np.zeros(M.shape, np.uint8)
+        labs[name][M] = 2
+    for name, M in PB.items():                                               # 12-22 negative brush: certain background (ink and negative never overlap)
+        if name not in labs: labs[name] = np.zeros(M.shape, np.uint8)
+        labs[name][M] = 1
+        P[name] = (P[name] | M) if name in P else M                          # the painted tile covers both
+    pstrokes = []
+    for i, o in (painted or {}).get('strokes') or []:
+        t = next((u for u in strip.turns if u['x0'] <= o['pts'][0][0] < u['x0'] + u['w']), None)
+        if t is None: continue
+        uv = [[(t['w'] - 1 - (X - t['x0'])) if t['flipped'] else (X - t['x0']), Y - t['y0']] for X, Y in o['pts']]
+        pstrokes.append(dict(id=i, turn=t['turn'], mode=o['mode'], r=o['r'], pts_turn=[[round(float(a), 1), round(float(c), 1)] for a, c in uv]))
     man = dict(format='trill' if vox is not None else 'twill', format_version=FORMAT_VERSION, made=time.strftime('%Y-%m-%d %H:%M:%S'),
-               label_values=dict(ink=255, background=128, unlabelled=0), boxes=recs, strokes=getattr(turn_labels, 'strokes', []), turns={}, **(info or {}))
+               label_values=dict(ink=255, background=128, unlabelled=0), boxes=recs, strokes=getattr(turn_labels, 'strokes', []), paint_strokes=pstrokes,
+               turns={}, **(info or {}))
     with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         for name, L in labs.items():
             t = T[name]; yy, xx = np.nonzero(L)
@@ -82,6 +99,16 @@ def write(path, strip, boxes, label2d, cut, mesh_dir=None, info=None, vox=None):
                 z.writestr(f'labels/{k_}.png', _png(np.choose(L[ty0:ty1, tx0:tx1], [0, 128, 255]).astype(np.uint8)))
                 sx0, sx1 = (t['x0'] + t['w'] - tx1, t['x0'] + t['w'] - tx0) if t['flipped'] else (t['x0'] + tx0, t['x0'] + tx1)
                 for k in ('ct', 'ink'):                                      # strip crops back in turn orientation
+                    if k not in strip.arr: continue
+                    a = np.asarray(strip.arr[k][0][t['y0'] + ty0:t['y0'] + ty1, sx0:sx1])
+                    z.writestr(f'{k}/{k_}.png', _png(a[:, ::-1] if t['flipped'] else a))
+            if name in P and P[name].any():                                  # the ink brush: one tile around all painted ink of the turn
+                py, px = np.nonzero(P[name]); ty0, ty1 = max(0, py.min() - MARGIN), min(t['h'], py.max() + 1 + MARGIN)
+                tx0, tx1 = max(0, px.min() - MARGIN), min(t['w'], px.max() + 1 + MARGIN); k_ = f'{name}/painted'
+                tiles.append(dict(box='painted', yx_hw=[int(ty0), int(tx0), int(ty1 - ty0), int(tx1 - tx0)], painted_px=int(P[name].sum())))
+                z.writestr(f'labels/{k_}.png', _png(np.choose(L[ty0:ty1, tx0:tx1], [0, 128, 255]).astype(np.uint8)))
+                sx0, sx1 = (t['x0'] + t['w'] - tx1, t['x0'] + t['w'] - tx0) if t['flipped'] else (t['x0'] + tx0, t['x0'] + tx1)
+                for k in ('ct', 'ink'):
                     if k not in strip.arr: continue
                     a = np.asarray(strip.arr[k][0][t['y0'] + ty0:t['y0'] + ty1, sx0:sx1])
                     z.writestr(f'{k}/{k_}.png', _png(a[:, ::-1] if t['flipped'] else a))

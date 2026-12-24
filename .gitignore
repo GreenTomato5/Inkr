@@ -12,6 +12,7 @@
 !trillwill.py
 !xsec.py
 !export.py
+!export_tifxyz.py
 !make_pack.py
 !migrate_annot.py
 !serve_all.py

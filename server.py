@@ -15,6 +15,10 @@ Annotations live in ANNOT_DIR (default STRIP_DIR/annotations):
                           box change  {"kind": "box_set", "target": op_id, ["cls"], ["x0", "y0", "x1", "y1"], ["cut": 0-255 | null = automatic], ["src"], ["name": "α" | null]}
                           label brush {"kind": "lstroke", "mode": "ink"|"bg"|"erase", "r": radius_px, "pts": [[x, y], ...]}: paints the label
                                       of every box it crosses (after the box's own rule), drawn in the 3D label editor
+                          ink brush   {"kind": "paint", "mode": "ink"|"bg"|"erase", "r": radius_px, "pts": [[x, y], ...]}: ink (or, 12-22, negative =
+                                      certain background) labels painted freehand on the strip (tool K), anywhere, at full resolution; erase removes
+                                      painted ink / negative only. Exported as certain ink
+                                      (.twill tile 'painted', TIF export ink + supervision). Kept as sparse 512-px level-0 tiles rebuilt from the log.
                 box "src": "cut" (default: ink map >= cut) or "labels" (the dataset's imported labels, strip_labels.zarr; dataset.py)
                 box classes: char = complete character, charp = partial character, noink = certain no ink. "cut" = the box's ink cutoff on
                 the strip's ink map (labels3d.py: ink = prediction >= cut inside the box).
@@ -63,6 +67,10 @@ class Strip:
             self.arr[kind] = [g[str(l)] for l in levels]
         lp_ = os.path.join(d, 'strip_labels.zarr')              # imported 2D labels (dataset.py): 0 none / 1 background / 2 ink, level 0
         self.limp = zarr.open_group(lp_, mode='r')['0'] if os.path.isdir(lp_) else None
+        self.lpyr = []                                           # its pyramid (import_official_labels.py writes levels 0-5): the reference overlay (O)
+        if self.limp is not None:
+            lg = zarr.open_group(lp_, mode='r'); lv = sorted(int(k) for k in lg.array_keys() if k.isdigit())
+            if lv == list(range(len(lv))): self.lpyr = [lg[str(l)] for l in lv]
         inked = self.layout.get('inked_turns')                  # strip.py lists the turns whose ink it placed (older strips: all of them)
         self.inked = [t['turn'] for t in self.turns] if inked is None else [str(n) for n in inked]
         if not self.inked: self.arr.pop('ink', None)
@@ -175,6 +183,11 @@ class Annotations:
                     if f.read(1) != b'\n': f.write(b'\n'); f.flush(); os.fsync(f.fileno())
         self._check_layout()
         self.mask = self._load_or_rebuild_mask()
+        self.paint = {}                                        # (ty, tx) -> uint8 T x T level-0 tile, 1 = painted ink, 2 = painted negative (ink brush)
+        n = 0
+        for i in self.order:
+            if self.alive[i] and self.ops[i]['kind'] == 'paint': self._paint_raster(self.ops[i], None); n += 1
+        if n: print(f'ink brush: {n} strokes, {sum(int(a.sum()) for a in self.paint.values())} px')
 
     def release(self):
         try:
@@ -304,6 +317,12 @@ class Annotations:
             pts = op.get('pts'); assert isinstance(pts, list) and 1 <= len(pts) <= 20000, 'pts'
             assert all(isinstance(q, list) and len(q) == 2 and num(q[0]) and num(q[1]) for q in pts), 'pts values'
             return dict(kind='lstroke', mode=op['mode'], r=round(float(op['r']), 2), pts=[[round(float(q[0]), 1), round(float(q[1]), 1)] for q in pts])
+        if k == 'paint':                                      # ink brush on the strip: ink / bg (negative, 12-22) / erase (painted only)
+            assert op.get('mode') in ('ink', 'bg', 'erase'), 'mode'
+            assert num(op.get('r')) and 0.5 <= op['r'] <= 512, 'radius'
+            pts = op.get('pts'); assert isinstance(pts, list) and 1 <= len(pts) <= 20000, 'pts'
+            assert all(isinstance(q, list) and len(q) == 2 and num(q[0]) and num(q[1]) for q in pts), 'pts values'
+            return dict(kind='paint', mode=op['mode'], r=round(float(op['r']), 2), pts=[[round(float(q[0]), 1), round(float(q[1]), 1)] for q in pts])
         if k in ('rect', 'box'):
             assert all(num(op.get(c)) for c in ('x0', 'y0', 'x1', 'y1')), 'coords'
             x0, x1 = sorted((float(op['x0']), float(op['x1']))); y0, y1 = sorted((float(op['y0']), float(op['y1'])))
@@ -368,6 +387,7 @@ class Annotations:
             self.ops[i] = op; self.order.append(i); self.alive[i] = True
             bbox = None
             if op['kind'] in ('stroke', 'rect'): self._raster(self.mask, op, None); bbox = self._bbox_cells(op)
+            if op['kind'] == 'paint': self._paint_raster(op, None); return dict(id=i, kind='paint', bbox=self._paint_bbox(op))
             return dict(id=i, kind=op['kind'], bbox=self._bbox_px(bbox))
 
     def undo(self):
@@ -382,7 +402,97 @@ class Annotations:
                 self.mask[cy0:cy1, cx0:cx1] = 0
                 for j in self.order:                         # exact replay of every remaining mask op over the undone box
                     if self.alive[j] and self.ops[j]['kind'] in ('stroke', 'rect'): self._raster(self.mask, self.ops[j], bbox)
+            if op['kind'] == 'paint':                        # same for the ink brush: clear its box, replay the remaining paint strokes
+                pb = self._paint_bbox(op); self._paint_clear(pb)
+                for j in self.order:
+                    if self.alive[j] and self.ops[j]['kind'] == 'paint': self._paint_raster(self.ops[j], pb)
+                return dict(undone=i, kind='paint', bbox=pb)
             return dict(undone=i, kind=op['kind'], bbox=self._bbox_px(bbox))
+
+    # ---------------------------------------------------------------------------------------------------------------- ink brush
+    def _paint_bbox(self, op):
+        """Level-0 px box [x0, y0, x1, y1) touched by a paint stroke, clipped to the strip."""
+        p = np.asarray(op['pts'], float).reshape(-1, 2); r = float(op['r'])
+        x0, y0 = np.floor(p.min(0) - r); x1, y1 = np.ceil(p.max(0) + r) + 1
+        return [max(0, int(x0)), max(0, int(y0)), min(self.s.W, int(x1)), min(self.s.H, int(y1))]
+
+    def _paint_clear(self, bb):
+        x0, y0, x1, y1 = bb
+        for ty in range(y0 // T, (y1 - 1) // T + 1):
+            for tx in range(x0 // T, (x1 - 1) // T + 1):
+                a = self.paint.get((ty, tx))
+                if a is None: continue
+                a[max(0, y0 - ty * T):max(0, min(T, y1 - ty * T)), max(0, x0 - tx * T):max(0, min(T, x1 - tx * T))] = 0
+                if not a.any(): del self.paint[(ty, tx)]
+
+    def _paint_raster(self, op, clip):
+        """Apply one paint stroke (ink -> 1, bg -> 2, erase -> 0) at full resolution; a pixel is covered when its centre lies within r of the
+        stroke polyline. clip = [x0, y0, x1, y1) level-0 px limits the change (undo replay)."""
+        bx0, by0, bx1, by1 = self._paint_bbox(op)
+        if clip is not None: bx0, by0, bx1, by1 = max(bx0, clip[0]), max(by0, clip[1]), min(bx1, clip[2]), min(by1, clip[3])
+        if bx1 <= bx0 or by1 <= by0: return
+        val = {'ink': 1, 'bg': 2}.get(op['mode'], 0); r = float(op['r']); r2 = r * r
+        p = np.asarray(op['pts'], float).reshape(-1, 2); segs = [(p[0], p[0])] if len(p) == 1 else list(zip(p[:-1], p[1:]))
+        for a, b in segs:
+            sx0 = max(bx0, int(math.floor(min(a[0], b[0]) - r))); sx1 = min(bx1, int(math.ceil(max(a[0], b[0]) + r)) + 1)
+            sy0 = max(by0, int(math.floor(min(a[1], b[1]) - r))); sy1 = min(by1, int(math.ceil(max(a[1], b[1]) + r)) + 1)
+            if sx1 <= sx0 or sy1 <= sy0: continue
+            X = (np.arange(sx0, sx1) + 0.5)[None, :]; Y = (np.arange(sy0, sy1) + 0.5)[:, None]; d = b - a; L2 = float(d @ d)
+            if L2 == 0: dist2 = (X - a[0]) ** 2 + (Y - a[1]) ** 2
+            else:
+                t = np.clip(((X - a[0]) * d[0] + (Y - a[1]) * d[1]) / L2, 0, 1)
+                dist2 = (X - (a[0] + t * d[0])) ** 2 + (Y - (a[1] + t * d[1])) ** 2
+            hit = dist2 <= r2
+            if not hit.any(): continue
+            for ty in range(sy0 // T, (sy1 - 1) // T + 1):
+                for tx in range(sx0 // T, (sx1 - 1) // T + 1):
+                    ya, yb = max(sy0, ty * T), min(sy1, (ty + 1) * T); xa, xb = max(sx0, tx * T), min(sx1, (tx + 1) * T)
+                    h = hit[ya - sy0:yb - sy0, xa - sx0:xb - sx0]
+                    if not h.any(): continue
+                    tile = self.paint.get((ty, tx))
+                    if tile is None:
+                        if val == 0: continue
+                        tile = self.paint[(ty, tx)] = np.zeros((T, T), np.uint8)
+                    tile[ya - ty * T:yb - ty * T, xa - tx * T:xb - tx * T][h] = val
+                    if val == 0 and not tile.any(): del self.paint[(ty, tx)]
+
+    def paint_tile(self, L, tx, ty):
+        """Painted labels at level L as bit flags per px (1 = some painted ink in the block, 2 = some painted negative), or None outside the strip."""
+        h, w = self.s.level_shape(L); y0, x0 = ty * T, tx * T
+        if y0 >= h or x0 >= w or y0 < 0 or x0 < 0: return None
+        th, tw = min(T, h - y0), min(T, w - x0); f = 2 ** L; out = np.zeros((th, tw), np.uint8)
+        X0, Y0, X1, Y1 = x0 * f, y0 * f, (x0 + tw) * f, (y0 + th) * f
+        with self.lock:
+            for (py, px), a in self.paint.items():
+                if px * T >= X1 or (px + 1) * T <= X0 or py * T >= Y1 or (py + 1) * T <= Y0: continue
+                a = (a == 1).astype(np.uint8) | ((a == 2).astype(np.uint8) << 1)       # 12-22: ink and negative kept apart through the levels
+                if f > 1: a = a.reshape(T // f, f, T // f, f).max((1, 3)) if f <= T else np.array([[a.max()]], np.uint8)
+                n = a.shape[0]; gy, gx = (py * T) // f, (px * T) // f
+                ya, yb = max(gy, y0), min(gy + n, y0 + th); xa, xb = max(gx, x0), min(gx + n, x0 + tw)
+                if yb <= ya or xb <= xa: continue
+                o = out[ya - y0:yb - y0, xa - x0:xb - x0]; np.bitwise_or(o, a[ya - gy:yb - gy, xa - gx:xb - gx], out=o)
+        return out
+
+    def painted_turns(self, val=1):
+        """Painted ink (val 1; val 2 = painted negative) per turn, in turn-image px (un-flipped): {turn: bool (h, w)}; turns without it are left out."""
+        out = {}
+        with self.lock: tiles = list(self.paint.items())
+        for (py, px), a in tiles:
+            if not a.any(): continue
+            for t in self.s.turns:
+                X0, X1 = max(px * T, t['x0']), min((px + 1) * T, t['x0'] + t['w']); Y0, Y1 = max(py * T, t['y0']), min((py + 1) * T, t['y0'] + t['h'])
+                if X1 <= X0 or Y1 <= Y0: continue
+                sub = a[Y0 - py * T:Y1 - py * T, X0 - px * T:X1 - px * T] == val
+                if not sub.any(): continue
+                M = out.get(t['turn'])
+                if M is None: M = out[t['turn']] = np.zeros((t['h'], t['w']), bool)
+                u0, u1 = X0 - t['x0'], X1 - t['x0']
+                if t['flipped']: M[Y0 - t['y0']:Y1 - t['y0'], t['w'] - u1:t['w'] - u0] |= sub[:, ::-1]
+                else: M[Y0 - t['y0']:Y1 - t['y0'], u0:u1] |= sub
+        return out
+
+    def paint_strokes(self):
+        with self.lock: return [(i, self.ops[i]) for i in self.order if self.alive[i] and self.ops[i]['kind'] == 'paint']
 
     def _bbox_px(self, b):
         if b is None: return None
@@ -414,6 +524,143 @@ class Annotations:
             rows = np.maximum.reduceat(m, ys[:-1], axis=0) if m.shape[0] else m
             return np.maximum.reduceat(rows, xs[:-1], axis=1)
 
+
+
+class LetterSvc:
+    """Letter examples (View > Letter examples, key L): every named box of every dataset of this strip's scroll (viewers.json entries with
+    the same "scroll"; this dataset's boxes live, the others read from their events.jsonl), grouped by Greek letter. A name counts for each
+    Greek letter in it ('αι' -> α and ι); case, accents and final / lunate sigma are folded; '?' marks the example as uncertain."""
+    GREEK = 'αβγδεζηθικλμνξοπρστυφχψω'
+    FOLD = {'ς': 'σ', 'ϲ': 'σ', 'Ϲ': 'σ', 'ϐ': 'β', 'ϑ': 'θ', 'ϕ': 'φ', 'ϖ': 'π', 'ϱ': 'ρ', 'ϰ': 'κ', 'µ': 'μ'}
+
+    def __init__(self, strip, annot, viewers_path):
+        self.s, self.a, self.vp = strip, annot, viewers_path; self._strips = {}; self.lock = threading.Lock()
+        self.scroll = strip_settings(strip.dir)[0].get('scroll')
+
+    @classmethod
+    def letters_of(cls, name):
+        import unicodedata
+        s = ''.join(c for c in unicodedata.normalize('NFD', str(name)) if not unicodedata.combining(c))
+        out = []
+        for c in s:
+            c = cls.FOLD.get(c, c).lower(); c = cls.FOLD.get(c, c)
+            if c in cls.GREEK and c not in out: out.append(c)
+        return out
+
+    def datasets(self):
+        """[(key, label, strip_dir, annot_dir, url, is_this)] of this scroll; the open dataset first."""
+        me = os.path.abspath(self.s.dir); out = [('0', 'this dataset', me, os.path.abspath(self.a.dir), None, True)]
+        try: V = json.load(open(self.vp)) if self.vp and os.path.exists(self.vp) else []
+        except Exception: V = []
+        for v in V:
+            sd = v.get('strip')
+            if not sd or v.get('scroll') != self.scroll: continue
+            sd = sd if os.path.isabs(sd) else os.path.join(HERE, sd); sd = os.path.abspath(os.path.expanduser(sd))
+            if sd == me:
+                out[0] = ('0', v.get('label') or 'this dataset', me, out[0][3], v.get('url'), True); continue
+            if not os.path.isfile(os.path.join(sd, 'layout.json')): continue
+            try: ad = strip_settings(sd)[0]['annot']
+            except Exception: continue
+            if os.path.isfile(os.path.join(ad, 'events.jsonl')): out.append((str(len(out)), v.get('label') or os.path.basename(sd), sd, ad, v.get('url'), False))
+        # older versions of the same annotations (re-flattened / re-laid-out strips; migrate_*.py writes migrated_from.json) count once:
+        # one dataset per lineage, the open one, else the most recently edited
+        def root(ad, seen=()):
+            try: src = json.load(open(os.path.join(ad, 'migrated_from.json'))).get('old_annot')
+            except Exception: src = None
+            src = os.path.abspath(src) if src else None
+            return ad if not src or src == ad or src in seen or not os.path.isdir(src) else root(src, seen + (ad,))
+        best = {}
+        for d in out:
+            r = root(d[3]); m = os.path.getmtime(os.path.join(d[3], 'events.jsonl')) if os.path.exists(os.path.join(d[3], 'events.jsonl')) else 0
+            if r not in best or d[5] or (not best[r][1][5] and m > best[r][0]): best[r] = (m, d)
+        keep = {id(v[1]) for v in best.values()}
+        return [d for d in out if id(d) in keep]
+
+    def index(self):
+        res = {c: [] for c in self.GREEK}; other = []; ds = []
+        for key, label, sd, ad, url, me in self.datasets():
+            if me:
+                with self.a.lock: boxes = self.a.boxes()
+            else:
+                try: boxes = labels3d_read_boxes(ad)
+                except Exception: continue
+            lay = self.s.turns if me else json.load(open(os.path.join(sd, 'layout.json')))['turns']; n = 0
+            for b in boxes:
+                if not b.get('name') or b['cls'] == 'noink': continue
+                t = next((u['turn'] for u in lay if u['x0'] <= (b['x0'] + b['x1']) / 2 < u['x0'] + u['w']), None)
+                ex = dict(ds=key, id=b['id'], name=b['name'], cls=b['cls'], turn=t, w=b['x1'] - b['x0'], h=b['y1'] - b['y0'], uncertain='?' in b['name'],
+                          box=[b['x0'], b['y0'], b['x1'], b['y1']])
+                L = self.letters_of(b['name']); n += 1
+                for c in L: res[c].append(ex)
+                if not L: other.append(ex)
+            ds.append(dict(key=key, label=label, url=url, this=me, named=n))
+        return dict(scroll=self.scroll, letters=res, other=other, datasets=ds)
+
+    def strip_for(self, key):
+        d = next((x for x in self.datasets() if x[0] == key), None)
+        if d is None: return None
+        if d[5]: return self.s
+        with self.lock:
+            if d[2] not in self._strips: self._strips[d[2]] = Strip(d[2])
+            return self._strips[d[2]]
+
+    def _other_boxes(self, ad):
+        """Boxes of another dataset with their label-brush strokes attached (as Annotations.boxes does), read only."""
+        ops, alive, order = {}, {}, []
+        with open(os.path.join(ad, 'events.jsonl')) as f:
+            for line in f:
+                try: ev = json.loads(line)
+                except ValueError: continue
+                if ev.get('t') == 'op': i = int(ev['id']); ops[i] = ev['op']; alive[i] = True; order.append(i)
+                elif ev.get('t') == 'undo' and int(ev['id']) in alive: alive[int(ev['id'])] = False
+        out = replay_boxes([(i, ops[i]) for i in order if alive[i] and ops[i]['kind'] in ('box', 'box_set', 'box_del')])
+        strokes = [(i, ops[i]) for i in order if alive[i] and ops[i]['kind'] == 'lstroke']
+        for b in out:
+            pt = []
+            for i, o in strokes:
+                p = np.asarray(o['pts'], float).reshape(-1, 2); r = float(o['r']); lo, hi = p.min(0) - r, p.max(0) + r
+                if lo[0] < b['x1'] and hi[0] > b['x0'] and lo[1] < b['y1'] and hi[1] > b['y0']: pt.append(dict(id=i, mode=o['mode'], r=o['r'], pts=o['pts']))
+            if pt: b['paint'] = pt
+        return out
+
+    def label_for(self, key, bid, labels_svc):
+        """(box, 2D label of the box crop: 2 ink, 1 background) exactly as the export makes it, or (None, None)."""
+        d = next((x for x in self.datasets() if x[0] == key), None)
+        if d is None: return None, None
+        if d[5]:
+            with self.a.lock: b = next((q for q in self.a.boxes() if q['id'] == bid), None)
+            return (b, labels_svc.label(b)) if b is not None and labels_svc is not None else (b, None)
+        b = next((q for q in self._other_boxes(d[3]) if q['id'] == bid), None)
+        if b is None: return None, None
+        S_ = self.strip_for(key); c = None
+        if b['cls'] != 'noink' and b.get('src', 'cut') == 'cut': c = b['cut'] if b.get('cut') is not None else box_cut(S_, dict(b, cut=None))[1]
+        return b, label2d(S_, b, cut=c)
+
+    def crop(self, key, box, h=160, mode='mix', margin=14, lab=None):
+        S_ = self.strip_for(key)
+        if S_ is None: return None
+        bx0, by0 = int(box[0]), int(box[1])
+        x0, y0, x1, y1 = [int(v) for v in box]; x0, y0 = max(0, x0 - margin), max(0, y0 - margin); x1, y1 = min(S_.W, x1 + margin), min(S_.H, y1 + margin)
+        if x1 <= x0 or y1 <= y0: return None
+        ct = np.asarray(S_.arr['ct'][0][y0:y1, x0:x1]).astype(np.float32)
+        g = np.clip((ct - S_.ct_lo) * (255.0 / max(1, S_.ct_hi - S_.ct_lo)), 0, 255); rgb = np.repeat(g[..., None], 3, -1)
+        if mode != 'ct' and S_.has_ink:
+            ink = np.asarray(S_.arr['ink'][0][y0:y1, x0:x1]).astype(np.float32); fl = S_.ink_floor
+            al = (np.clip((ink - fl) / max(1.0, 255.0 - fl), 0, 1) * 0.85)[..., None]
+            rgb = rgb * (1 - al) + np.array([255, 210, 0], np.float32) * al
+        if lab is not None:                                    # the box's label as exported: red ink, green background (as Labels P)
+            L = np.zeros(rgb.shape[:2], np.uint8); oy, ox = by0 - y0, bx0 - x0; lh, lw = min(lab.shape[0], L.shape[0] - oy), min(lab.shape[1], L.shape[1] - ox)
+            if lh > 0 and lw > 0: L[oy:oy + lh, ox:ox + lw] = lab[:lh, :lw]
+            for v, col, a_ in ((1, (40, 220, 120), 0.35), (2, (255, 40, 60), 0.7)):
+                m = L == v; rgb[m] = rgb[m] * (1 - a_) + np.array(col, np.float32) * a_
+        im = Image.fromarray(rgb.clip(0, 255).astype(np.uint8)); h = int(min(512, max(32, h)))
+        if im.height != h: im = im.resize((max(1, round(im.width * h / im.height)), h), Image.LANCZOS)
+        b = io.BytesIO(); im.save(b, 'PNG', compress_level=1); return b.getvalue()
+
+
+def labels3d_read_boxes(annot_dir):
+    from labels3d import read_boxes
+    return read_boxes(annot_dir)
 
 
 class LabelSvc:
@@ -548,7 +795,8 @@ class LabelSvc:
         info = dict(scroll=cfg.get('scroll', 'PHerc0814'), strip=os.path.abspath(self.s.dir), annot=os.path.abspath(self.a.dir),
                     volume_url=getattr(self.labeler, 'ct_url', None) if self.labeler else cfg.get('ct_url'),
                     voxel_um=float(self.s.layout.get('px_um', 9.362)), strip_note=self.s.layout.get('note'), layout_turns=len(self.s.turns))
-        return trillwill.write(path, self.s, boxes, label2d, self.cut, mesh_dir=self.labeler.mesh_dir if self.labeler else None, info=info, vox=vox)
+        painted = dict(turns=self.a.painted_turns(1), bg=self.a.painted_turns(2), strokes=self.a.paint_strokes())   # ink brush: certain ink / negative
+        return trillwill.write(path, self.s, boxes, label2d, self.cut, mesh_dir=self.labeler.mesh_dir if self.labeler else None, info=info, vox=vox, painted=painted)
 
     def make_tifs(self):
         """File > Export labels as TIFs: villa's training layout (one folder per labelled turn: <seg>_inklabels.tif,
@@ -590,7 +838,16 @@ class LabelSvc:
             if (k['mode'], round(float(k['r']), 2), json.dumps(pts)) in old: rep['strokes_skipped_existing'] += 1; continue
             try: self.a.apply(dict(kind='lstroke', mode=k['mode'], r=k['r'], pts=pts)); rep['strokes_added'] += 1
             except Exception as e: rep['problems'].append(f'stroke {k["id"]}: {e}')
-        rep['source'] = dict(format=man.get('format'), scroll=man.get('scroll'), made=man.get('made'), boxes=len(man.get('boxes', [])), strokes=len(man.get('strokes', [])))
+        have_p = {(o['mode'], o['r'], json.dumps(o['pts'])) for _, o in self.a.paint_strokes()}; rep.update(paint_added=0, paint_skipped_existing=0)
+        for k in man.get('paint_strokes', []):                 # ink-brush strokes (turn px), placed like the label-brush strokes
+            t, why = fits(k['turn'])
+            if t is None: rep['problems'].append(f'ink-brush stroke {k["id"]}: {why}'); continue
+            pts = [[round(float((t['x0'] + t['w'] - 1 - u) if t['flipped'] else (t['x0'] + u)), 1), round(float(t['y0'] + vv), 1)] for u, vv in k['pts_turn']]
+            if (k['mode'], round(float(k['r']), 2), json.dumps(pts)) in have_p: rep['paint_skipped_existing'] += 1; continue
+            try: self.a.apply(dict(kind='paint', mode=k['mode'], r=k['r'], pts=pts)); rep['paint_added'] += 1
+            except Exception as e: rep['problems'].append(f'ink-brush stroke {k["id"]}: {e}')
+        rep['source'] = dict(format=man.get('format'), scroll=man.get('scroll'), made=man.get('made'), boxes=len(man.get('boxes', [])), strokes=len(man.get('strokes', [])),
+                             paint_strokes=len(man.get('paint_strokes', [])))
         return rep
 
     def make_twill(self):
@@ -671,7 +928,7 @@ class Handler(BaseHTTPRequestHandler):
             if p == '/api/info':
                 return self._json(dict(width=S.W, height=S.H, levels=S.nlev, tile=T, mf=MF, ct_lo=S.ct_lo, ct_hi=S.ct_hi, ink_floor=S.ink_floor, sid=S.sid, turns=S.turns, has_ink=S.has_ink, inked=S.inked,
                                       
-                                       px_um=S.layout.get('px_um', 9.362), strip=os.path.abspath(S.dir), annot=os.path.abspath(A.dir), has_labels=S.limp is not None,
+                                       px_um=S.layout.get('px_um', 9.362), strip=os.path.abspath(S.dir), annot=os.path.abspath(A.dir), has_labels=S.limp is not None, has_ref=bool(S.lpyr),
                                        home_url=os.environ.get('ANNOT_HOME_URL')))
             if p == '/viewers.json':                       # other strips (batches) for the switch in the top bar; re-read on every request
                 vp = getattr(self.server, 'viewers_path', None)
@@ -684,6 +941,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json_cors(dict(boxes=len(bx), by_cls=cnt, turns=len(S.turns), width=S.W, has_ink=S.has_ink, strip=os.path.basename(os.path.abspath(S.dir))))
             if p == '/api/boxes':
                 with A.lock: return self._json(A.boxes())
+            if p == '/api/letters': return self._json(self.server.letters.index())
+            if p == '/api/letter_crop':                          # ?ds=<dataset key>&box=x0,y0,x1,y1&h=160&mode=mix|ct
+                bx = [int(float(v)) for v in q.get('box', [''])[0].split(',')]
+                if len(bx) != 4: return self._json(dict(error='box'), 400)
+                ds_ = q.get('ds', ['0'])[0]; lab_ = None
+                if q.get('lab', ['0'])[0] == '1' and q.get('id'):         # the box's own label (ds + id), drawn over the crop
+                    _, lab_ = self.server.letters.label_for(ds_, int(q['id'][0]), getattr(self.server, 'labels', None))
+                png_ = self.server.letters.crop(ds_, bx, h=self._int(q, 'h', 160, 32, 512), mode=q.get('mode', ['mix'])[0], lab=lab_)
+                if png_ is None: return self._send(404, b'', 'text/plain')
+                return self._send(200, png_, 'image/png', cache=True)    # URL carries the box corners
             if p in ('/api/export_twill', '/api/download'):    # .twill made now (2D, seconds); .trill comes from the full Export (3D)
                 LS = self.server.labels
                 if p == '/api/export_twill': fp, _ = LS.make_twill()
@@ -697,10 +964,22 @@ class Handler(BaseHTTPRequestHandler):
             if p in ('/api/xinfo', '/api/probe', '/api/rings', '/api/locate', '/xsec.png'): return self._xsec(p, q)
             if p in ('/api/fs', '/api/library', '/api/import_status', '/api/dataset_info', '/api/scan'): return self._library(p, q)
             if p.startswith('/api/label') or p.startswith('/labels3d/') or p in ('/api/boxcut', '/api/export_status'): return self._labels(p, q)
-            m = re.fullmatch(r'/tile/(ct|ink|mask|lab)/(\d+)/(\d+)/(\d+)\.png', p)
+            m = re.fullmatch(r'/tile/(ct|ink|mask|lab|paint|ref)/(\d+)/(\d+)/(\d+)\.png', p)
             if m:
                 kind, L, tx, ty = m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(4))
                 if L >= S.nlev: return self._send(404, b'', 'text/plain')
+                if kind == 'ref':                                 # imported reference labels: magenta ink, faint blue supervised background
+                    if L >= len(S.lpyr): return self._send(404, b'', 'text/plain')
+                    a_ = S.lpyr[L]; h_, w_ = a_.shape; y0_, x0_ = ty * T, tx * T
+                    if y0_ >= h_ or x0_ >= w_: return self._send(404, b'', 'text/plain')
+                    a = np.asarray(a_[y0_:min(y0_ + T, h_), x0_:min(x0_ + T, w_)]); rgba = np.zeros(a.shape + (4,), np.uint8)
+                    rgba[a == 2] = (255, 40, 200, 230); rgba[a == 1] = (70, 130, 255, 60)
+                    return self._send(200, png(rgba, 'RGBA'), 'image/png', cache=True)
+                if kind == 'paint':                               # ink brush: solid cyan where painted ink, orange where painted negative
+                    a = A.paint_tile(L, tx, ty)
+                    if a is None: return self._send(404, b'', 'text/plain')
+                    rgba = np.zeros(a.shape + (4,), np.uint8); rgba[(a & 2) > 0] = (255, 150, 50, 235); rgba[(a & 1) > 0] = (0, 230, 255, 255)
+                    return self._send(200, png(rgba, 'RGBA'), 'image/png', cache=True)    # URL carries a version -> safe to cache
                 if kind == 'lab':
                     a = self.server.labels.tile(L, tx, ty)
                     if a is None: return self._send(404, b'', 'text/plain')
@@ -787,13 +1066,25 @@ class Handler(BaseHTTPRequestHandler):
             if p == '/api/label3d_pts':
                 f = os.path.join(LS.out, f'box_{bid}', 'view.npz')
                 if not os.path.exists(f): return self._json(dict(error='no 3D label yet'), 404)
-                z = np.load(f); n = len(z['cls'])              # int32 n, stride | f32 mean normal, up | f32 P n*3, N n*3, uv n*2, face/end n*2 | u8 cls n
+                z = np.load(f); n = len(z['cls'])              # int32 n, stride | f32 mean normal, up | f32 P n*3, N n*3, uv n*2, face/end n*2 | u8 cls n | u8 ct n
                 body = (np.array([n, int(z['stride'])], '<i4').tobytes() + np.r_[z['nrm'], z['up']].astype('<f4').tobytes()
                         + b''.join(z[k].astype('<f4').tobytes() for k in ('P', 'N', 'uv', 'fe')) + z['cls'].astype(np.uint8).tobytes())
+                body += self._l3_ct(LS, b, z['uv']).tobytes()      # 12-23: strip CT under every column (the editor's CT overlay)
                 return self._send(200, body, 'application/octet-stream')
             return self._json(dict(error='not found'), 404)
         except (ValueError, KeyError, OSError) as e:
             return self._json(dict(error=str(e)), 400)
+
+    @staticmethod
+    def _l3_ct(LS, b, uv):
+        """Strip CT (uint8, the flattened render) at each 3D-view column: turn image px (u, v) -> strip px of the box's winding."""
+        S_ = LS.s; cx = (b['x0'] + b['x1']) / 2; t = next((t for t in S_.turns if t['x0'] <= cx < t['x0'] + t['w']), None)
+        out = np.zeros(len(uv), np.uint8)
+        if t is None or not len(uv): return out
+        u, v = uv[:, 0], uv[:, 1]; x = (t['x0'] + t['w'] - 1 - u) if t.get('flipped') else (t['x0'] + u); y = t['y0'] + v
+        xi = np.clip(np.round(x).astype(np.int64), 0, S_.W - 1); yi = np.clip(np.round(y).astype(np.int64), 0, S_.H - 1)
+        x0, x1, y0, y1 = int(xi.min()), int(xi.max()) + 1, int(yi.min()), int(yi.max()) + 1
+        crop = np.asarray(S_.arr['ct'][0][y0:y1, x0:x1]); out[:] = crop[yi - y0, xi - x0]; return out
 
     def _library(self, p, q):
         """Data library (dataset.py): browse local folders, list the inbox and the datasets, import progress, this dataset's files."""
@@ -1056,6 +1347,7 @@ def main(argv=None, serve=True):
     resolve_strip_config(a)
     S = Strip(a.strip); A = Annotations(S, a.annot or os.path.join(a.strip, 'annotations'), port=a.port)
     srv = ThreadingHTTPServer(('127.0.0.1', a.port), Handler); srv.daemon_threads = True; srv.strip, srv.annot = S, A; srv.viewers_path = a.viewers
+    srv.letters = LetterSvc(S, A, a.viewers)
     from xsec import XSec, Meshes
     srv.xsec = XSec(a.xsec) if a.xsec and os.path.exists(os.path.join(a.xsec, '0', '.zarray')) else None
     try: srv.xsec_spec = json.load(open(os.path.join(a.strip, 'strip.json'))).get('xsec_spec')      # share packs: planes downloadable on demand
