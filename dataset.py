@@ -184,6 +184,17 @@ def scan(src):
 
 
 # ------------------------------------------------------------------------------------------------------------------------------ images
+def img_size(p):
+    """(h, w) of an image (or layers/ folder) without decoding it"""
+    if os.path.isdir(p):
+        fs = sorted(f for f in os.listdir(p) if f.lower().endswith(IMG_EXT)); return img_size(os.path.join(p, fs[0]))
+    if p.lower().endswith(('.tif', '.tiff')):
+        with tifffile.TiffFile(p) as tf: sh = tf.pages[0].shape
+        return int(sh[0]), int(sh[1])
+    with Image.open(p) as im: w, h = im.size
+    return h, w
+
+
 def read_img(p):
     if os.path.isdir(p):                                        # layers/: mean of the central 6 numbered slices
         fs = sorted((f for f in os.listdir(p) if f.lower().endswith(IMG_EXT)), key=lambda f: [int(t) if t.isdigit() else t for t in re.split(r'(\d+)', f)])
@@ -241,17 +252,29 @@ def _arr(g, name, shape, comp):                                  # zarr v2 forma
     return g.create_dataset(name, shape=shape, chunks=(1024, 1024), dtype='u1', compressor=comp, fill_value=0)
 
 
+def load_turn_img(t, key):
+    """one turn's image for key (ct / ink / labels / mask), decoded now, at the CT size"""
+    p = t.get(key + '_path')
+    if p is None: return None
+    a = np.load(p) if p.endswith('.npy') else read_img(p)
+    if a.shape != (t['h'], t['w']): a = np.asarray(Image.fromarray(a).resize((t['w'], t['h']), Image.BILINEAR if key == 'ink' else Image.NEAREST))
+    return a
+
+
 def _pyramid(path, H, W, turns, key, comp):
+    """streaming (12-24): one turn decoded at a time for level 0; lower levels from the level above in 2048 x 8192 tiles (bounded RAM)"""
     g = _group(path); L0 = _arr(g, '0', (H, W), comp)
     for t in turns:
-        a = t.get(key)
+        a = load_turn_img(t, key)
         if a is not None: L0[t['y0']:t['y0'] + a.shape[0], t['x0']:t['x0'] + a.shape[1]] = a
-    prev = L0
+        del a
+    prev = L0; TY, TX = 2048, 8192
     for lev in range(1, 6):
         h2, w2 = (prev.shape[0] + 1) // 2, (prev.shape[1] + 1) // 2; Ln = _arr(g, str(lev), (h2, w2), comp)
-        for y in range(0, h2, 2048):
-            blk = np.asarray(prev[2 * y:2 * y + 4096]).astype(np.float32); blk = np.pad(blk, ((0, blk.shape[0] % 2), (0, blk.shape[1] % 2)))
-            Ln[y:y + blk.shape[0] // 2] = blk.reshape(blk.shape[0] // 2, 2, blk.shape[1] // 2, 2).mean((1, 3)).astype(np.uint8)
+        for y in range(0, h2, TY):
+            for x in range(0, w2, TX):
+                blk = np.asarray(prev[2 * y:2 * y + 2 * TY, 2 * x:2 * x + 2 * TX]).astype(np.float32); blk = np.pad(blk, ((0, blk.shape[0] % 2), (0, blk.shape[1] % 2)))
+                Ln[y:y + blk.shape[0] // 2, x:x + blk.shape[1] // 2] = blk.reshape(blk.shape[0] // 2, 2, blk.shape[1] // 2, 2).mean((1, 3)).astype(np.uint8)
         prev = Ln
     g.attrs['multiscales'] = [{'version': '0.4', 'axes': [{'name': 'y', 'type': 'space'}, {'name': 'x', 'type': 'space'}],
                                'datasets': [{'path': str(i), 'coordinateTransformations': [{'type': 'scale', 'scale': [2.0 ** i, 2.0 ** i]}]} for i in range(6)]}]
@@ -299,29 +322,29 @@ def import_dataset(src, name=None, scroll=None, volume=None, copy=False, log=pri
         if copy: shutil.copytree(m['dir'], md)
         else: link_dir(m['dir'], md)
         Hn, Wn = m['grid']; imgs = m['images']; rec = dict(name=n, source=m['dir'], grid=[Hn, Wn], images={k: v for k, v in imgs.items()})
-        ct = read_img(imgs['ct']) if 'ct' in imgs else None
-        if ct is None:
+        ct = None; ct_path = imgs.get('ct')
+        if ct_path is None:
             ppn = 1.0 / m['scale'] if m['scale'] else None
             if not (ppn and volume and render_missing_ct): rec['skipped'] = 'no CT image and ' + ('no scan URL' if not volume else 'no scale in meta.json'); report.append(rec); log(f'{n}: skipped ({rec["skipped"]})'); continue
             log(f'{n}: no CT image: rendering from the scan at {ppn:g} px per node'); ct = render_ct(md, ppn, volume, log); rec['images']['ct'] = 'rendered from ' + volume
-        h, w = ct.shape; ppn = h / Hn
+            ct_path = os.path.join(D, f'.ct_{n}.npy'); np.save(ct_path, ct); ct = None                # rendered CT kept on disk, not in RAM
+        h, w = (np.load(ct_path, mmap_mode='r').shape if ct_path.endswith('.npy') else img_size(ct_path)); ppn = h / Hn
         if abs(w / Wn - ppn) > max(0.06 * ppn, 1.01):
             rec['skipped'] = f'CT image {w}x{h} does not match the mesh grid {Wn}x{Hn}'; report.append(rec); log(f'{n}: skipped ({rec["skipped"]})'); continue
-        t = dict(turn=n, name=n, h=h, w=w, px_per_node=float(ppn), flipped=False, ring='', mesh=md, ct=ct)
+        t = dict(turn=n, name=n, h=h, w=w, px_per_node=float(ppn), flipped=False, ring='', mesh=md, ct_path=ct_path)
         for k in ('ink', 'labels', 'mask'):
             if k not in imgs: continue
-            a = read_img(imgs[k])
-            if a.shape != ct.shape:
-                if abs(a.shape[0] / h - a.shape[1] / w) < 0.01:            # same grid, other resolution: resample
-                    a = np.asarray(Image.fromarray(a).resize((w, h), Image.NEAREST if k != 'ink' else Image.BILINEAR))
-                else: rec.setdefault('ignored', []).append(f'{k} {a.shape[::-1]} != CT {(w, h)}'); continue
-            t[k] = a
-        if 'labels' in t:
-            t['lab'], t['area'] = labels_from(t.pop('labels'), t.pop('mask', None), ct); t['lab'][ct == 0] = 0
-            rec['labels'] = dict(ink_px=int((t['lab'] == 2).sum()), background_px=int((t['lab'] == 1).sum()), labelled_area_given=t['area'])
-        else: t.pop('mask', None)
-        rec.update(px_per_node=round(ppn, 4), image=[w, h], ink='ink' in t); turns.append(t); report.append(rec)
-        log(f'{n}: mesh {Wn}x{Hn} nodes, image {w}x{h} ({ppn:g} px/node), ink {"yes" if "ink" in t else "no"}, labels {"yes" if "lab" in t else "no"}')
+            ah, aw = img_size(imgs[k])
+            if (ah, aw) != (h, w) and not abs(ah / h - aw / w) < 0.01: rec.setdefault('ignored', []).append(f'{k} {(aw, ah)} != CT {(w, h)}'); continue
+            t[k + '_path'] = imgs[k]                                       # read (and resampled to the CT size) only when written
+        if 'labels_path' in t:                                             # labels: computed now (needs the CT), kept on disk
+            ctA = load_turn_img(t, 'ct'); labA = load_turn_img(t, 'labels'); mkA = load_turn_img(t, 'mask') if 'mask_path' in t else None
+            lab, t['area'] = labels_from(labA, mkA, ctA); lab[ctA == 0] = 0; del ctA, labA, mkA
+            rec['labels'] = dict(ink_px=int((lab == 2).sum()), background_px=int((lab == 1).sum()), labelled_area_given=t['area'])
+            t['lab_path'] = os.path.join(D, f'.lab_{n}.npy'); np.save(t['lab_path'], lab); del lab
+        t.pop('mask_path', None)
+        rec.update(px_per_node=round(ppn, 4), image=[w, h], ink='ink_path' in t); turns.append(t); report.append(rec)
+        log(f'{n}: mesh {Wn}x{Hn} nodes, image {w}x{h} ({ppn:g} px/node), ink {"yes" if "ink_path" in t else "no"}, labels {"yes" if "lab_path" in t else "no"}')
     if not turns: raise ValueError('nothing importable: ' + '; '.join(r.get('skipped', '') for r in report))
     x = 0
     for t in turns: t['x0'] = x; t['y0'] = 0; x += 4 * int(np.ceil((t['w'] + 64) / 4))     # left to right, 64 px apart, 4-px grid
@@ -329,19 +352,20 @@ def import_dataset(src, name=None, scroll=None, volume=None, copy=False, log=pri
     comp = Blosc(cname='zstd', clevel=3, shuffle=Blosc.BITSHUFFLE)
     log(f'building the strip: {len(turns)} segment(s), {W} x {H} px')
     _pyramid(os.path.join(S, 'strip_ct.zarr'), H, W, turns, 'ct', comp)
-    inked = [t['turn'] for t in turns if t.get('ink') is not None]
+    inked = [t['turn'] for t in turns if t.get('ink_path') is not None]
     if inked: _pyramid(os.path.join(S, 'strip_ink.zarr'), H, W, turns, 'ink', comp)
     boxes = []
-    if any('lab' in t for t in turns):
+    if any('lab_path' in t for t in turns):
         g = _group(os.path.join(S, 'strip_labels.zarr')); L = _arr(g, '0', (H, W), comp)
         for t in turns:
-            if 'lab' in t:
-                L[t['y0']:t['y0'] + t['h'], t['x0']:t['x0'] + t['w']] = t['lab']
+            if 'lab_path' in t:
+                t['lab'] = np.load(t['lab_path']); L[t['y0']:t['y0'] + t['h'], t['x0']:t['x0'] + t['w']] = t['lab']
                 mb = [b for b in (man or {}).get('boxes', []) if b.get('turn') == t['turn']]
                 if mb:                                     # an export: its own boxes (class, name), not boxes guessed from the labels
                     boxes += [dict({k: v for k, v in dict(kind='box', cls=b['cls'], x0=t['x0'] + b['turn_box'][0], y0=t['y0'] + b['turn_box'][1], x1=t['x0'] + b['turn_box'][2],
                                                              y1=t['y0'] + b['turn_box'][3], src='labels', name=b.get('name')).items() if v is not None}) for b in mb if b['turn_box'][2] > b['turn_box'][0]]
                 else: boxes += starter_boxes(t['lab'], t['x0'], t['y0'], t['area'])
+                del t['lab']
         g.attrs['values'] = dict(none=0, background=1, ink=2)
     def rel(p):                                                   # dataset.json: for display only
         try: return os.path.relpath(p, HERE)
