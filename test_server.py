@@ -52,7 +52,10 @@ class Srv:
         self.port = self.httpd.server_address[1]; threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
     def get(self, path):
         with urllib.request.urlopen(f'http://127.0.0.1:{self.port}{path}') as r: return r.status, r.read()
-    def img(self, path): return np.asarray(Image.open(io.BytesIO(self.get(path)[1])))
+    def img(self, path):
+        st, b = self.get(path)
+        if st == 204: return np.zeros((512, 512, 4), np.uint8)              # 204 = nothing on this tile
+        im = Image.open(io.BytesIO(b)); return np.asarray(im.convert('RGBA') if im.mode == 'P' else im)
     def post(self, path, obj):
         req = urllib.request.Request(f'http://127.0.0.1:{self.port}{path}', data=json.dumps(obj).encode(), headers={'Content-Type': 'application/json'})
         try:
@@ -118,7 +121,7 @@ def main():
                             for dx in range(k):
                                 yy, xx = Y0 // S.MF + dy, X0 // S.MF + dx; inside = (yy < A.mh) & (xx < A.mw)
                                 exp |= inside & (A.mask[np.minimum(yy, A.mh - 1), np.minimum(xx, A.mw - 1)] > 0)
-                    check(t.shape == (th, tw) and np.array_equal(t, exp), f'mask tile L{L} {tx},{ty}')
+                    check((t.shape == (th, tw) or not t.any()) and np.array_equal(t[:th, :tw], exp), f'mask tile L{L} {tx},{ty}')
         # --- boxes
         c, b1 = s.post('/api/op', dict(kind='box', cls='char', x0=1800.4, y0=300, x1=1700.2, y1=200)); check(c == 200, 'box add')
         c, b2 = s.post('/api/op', dict(kind='box', cls='noink', x0=10, y0=10, x1=60, y1=40)); check(c == 200, 'box2 add')

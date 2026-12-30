@@ -6,47 +6,99 @@
 <title>inkr</title>
 <script type="importmap">{"imports": {"three": "/static/three/three.module.js", "three/addons/": "/static/three/addons/"}}</script>
 <style>
-  :root { --bg: #121315; --bar: #1c1e21; --line: #2c2f34; --fg: #d6d8dc; --dim: #8b9098; --acc: #4aa3ff; --char: #35e08a; --noink: #ff5fd2; --mask: #ff3030; --paint: #00e6ff; --paintneg: #ff9632; }
-  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 12px/1.3 system-ui, -apple-system, "Segoe UI", sans-serif; overflow: hidden; }
-  #bar { position: fixed; left: 0; right: 0; top: 0; height: 34px; display: flex; align-items: center; gap: 6px; padding: 0 8px; background: var(--bar); border-bottom: 1px solid var(--line); user-select: none; }
-  #bar .grp { display: flex; align-items: center; gap: 2px; padding-right: 8px; margin-right: 2px; border-right: 1px solid var(--line); }
-  button.t { background: transparent; color: var(--fg); border: 1px solid transparent; border-radius: 4px; height: 24px; min-width: 26px; padding: 0 7px; cursor: pointer; font: inherit; white-space: nowrap; }
-  button.t:hover { border-color: var(--line); }
-  button.t.on { background: #2a3442; border-color: var(--acc); color: #fff; }
-  button.t:focus-visible { outline: 1px solid var(--acc); }
-  .k { color: var(--dim); font-size: 10px; margin-left: 3px; }
-  label.s { display: flex; align-items: center; gap: 4px; color: var(--dim); }
-  input[type=range] { width: 74px; accent-color: var(--acc); }
-  #status { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: right; color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
-  #status > span { direction: ltr; unicode-bidi: isolate; }
-  #status b { color: var(--fg); font-weight: 600; }
+  :root { --bg: #101113; --bar: #18191c; --pop: #1e2024; --line: #2a2c31; --hov: #26282d; --sel: #22354d; --fg: #e3e5e8; --dim: #8d929b; --acc: #5aa9ff;
+    --char: #35e08a; --noink: #ff5fd2; --note: #ffa23a; --mask: #ff3030; --paint: #00e6ff; --paintneg: #ff9632; --barh: 44px; --railw: 64px; --minih: 58px; --r: 7px; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 12.5px/1.35 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; overflow: hidden; }
+  #bar { position: fixed; left: 0; right: 0; top: 0; height: var(--barh); box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding: 0 12px 0 8px; background: var(--bar); border-bottom: 1px solid var(--line); user-select: none; z-index: 5; }
+  #bar .grp { display: flex; align-items: center; gap: 4px; }
+  #bar .vs, #opts .vs { width: 1px; height: 20px; background: var(--line); flex: none; }
+  #bar .sp { flex: 1; }
+  button.t { background: transparent; color: var(--dim); border: 0; border-radius: var(--r); height: 28px; min-width: 28px; padding: 0 10px; cursor: pointer; font: inherit; white-space: nowrap; transition: background .12s, color .12s; }
+  button.t:hover { background: var(--hov); color: var(--fg); }
+  button.t.on { background: var(--sel); color: #fff; }
+  button.t:focus-visible, #rail button:focus-visible { outline: 1.5px solid var(--acc); }
+  .k { color: var(--dim); font-size: 10px; margin-left: 5px; opacity: .8; }
+  #bar .k { display: none; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; background: #5b6068; }
+  button.t.on .dot { background: var(--c, var(--acc)); }
+  label.s { display: flex; align-items: center; gap: 6px; color: var(--dim); }
+  select { background: var(--pop); color: var(--fg); border: 1px solid var(--line); border-radius: var(--r); height: 28px; padding: 0 6px; font: inherit; }
+  input[type=range] { -webkit-appearance: none; appearance: none; width: 120px; height: 16px; background: transparent; cursor: pointer; margin: 0; }
+  input[type=range]::-webkit-slider-runnable-track { height: 3px; border-radius: 2px; background: #3a3d44; }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 13px; height: 13px; margin-top: -5px; border-radius: 50%; background: #dfe3e8; border: 0; }
+  input[type=range]::-moz-range-track { height: 3px; border-radius: 2px; background: #3a3d44; }
+  input[type=range]::-moz-range-thumb { width: 13px; height: 13px; border-radius: 50%; background: #dfe3e8; border: 0; }
+  input[type=range]:hover::-webkit-slider-thumb { background: #fff; }
+  input[type=range]:disabled { opacity: .35; }
+  #save { color: var(--dim); min-width: 48px; text-align: right; }
   #save.err { color: #ff7a7a; }
-  #view { position: fixed; left: 0; top: 35px; width: 100vw; height: calc(100vh - 93px); display: block; cursor: grab; touch-action: none; }
+  /* tools */
+  #rail { position: fixed; left: 0; top: var(--barh); bottom: var(--minih); width: var(--railw); box-sizing: border-box; background: var(--bar); border-right: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0; user-select: none; z-index: 3; }
+  #rail button { width: 52px; height: 48px; border: 0; border-radius: 9px; background: transparent; color: var(--dim); font: 10.5px/1 inherit; font-family: inherit; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; padding: 0; transition: background .12s, color .12s; }
+  #rail button svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  #rail button:hover { background: var(--hov); color: var(--fg); }
+  #rail button.on { background: var(--sel); color: #fff; }
+  #rail button.on svg { color: var(--c, #fff); }
+  #rail hr { width: 32px; border: 0; border-top: 1px solid var(--line); margin: 3px 0; }
+  #rail .sp { flex: 1; }
+  /* picture area */
+  #stage { position: fixed; left: var(--railw); top: var(--barh); right: 0; bottom: var(--minih); overflow: hidden; background: #000; }
+  #stage canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; }
+  #cPaint, #cMask, #cBase { pointer-events: none; }
+  #cPaint { opacity: .9; } #cMask { opacity: .42; }
+  #view { cursor: grab; touch-action: none; }
   #view.pan-active { cursor: grabbing; }
-  #view.tool-mask, #view.tool-box { cursor: crosshair; }
-  #mini { position: fixed; left: 0; bottom: 0; width: 100vw; height: 57px; display: block; border-top: 1px solid var(--line); background: #0d0e10; cursor: pointer; touch-action: none; }
-  #help { position: fixed; right: 12px; top: 44px; width: 330px; background: #1c1e21ee; border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; display: none; z-index: 5; }
-  #help.show { display: block; }
-  #help table { border-collapse: collapse; width: 100%; }
-  #help td { padding: 2px 4px; vertical-align: top; }
-  #help td:first-child { color: var(--acc); white-space: nowrap; width: 112px; }
+  #view.tool-mask, #view.tool-paint, #view.tool-box { cursor: crosshair; }
+  #brushCur { position: absolute; left: 0; top: 0; box-sizing: border-box; border: 1.5px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px #0009, inset 0 0 0 1px #0006; pointer-events: none; display: none; will-change: transform; }
+  .pill { position: absolute; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 8px; background: #18191cf2; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 4px 16px #0007; user-select: none; white-space: nowrap; }
+  #opts { top: 12px; left: 50%; transform: translateX(-50%); }
+  #opts .v { min-width: 44px; color: var(--fg); font-variant-numeric: tabular-nums; }
+  #opts .nm { color: var(--dim); padding-left: 4px; }
+  #hud { left: 12px; bottom: 12px; height: 32px; gap: 2px; padding: 0 4px; }
+  #hud button.t { height: 24px; min-width: 24px; padding: 0 7px; }
+  #zoomV { min-width: 44px; text-align: center; font-variant-numeric: tabular-nums; }
+  #pos { color: var(--dim); padding: 0 8px 0 10px; margin-left: 4px; border-left: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+  #pos:empty { display: none; }
+  #pos b { color: var(--fg); font-weight: 600; }
+  /* adjust panel */
+  #adj { position: fixed; top: calc(var(--barh) + 6px); right: 12px; width: 330px; box-sizing: border-box; background: var(--pop); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 36px #000b; padding: 6px 16px 14px; display: none; z-index: 9; user-select: none; }
+  #adj.show { display: block; }
+  #adj h3 { font-size: 12px; font-weight: 650; margin: 14px 0 8px; display: flex; align-items: center; gap: 4px; }
+  #adj h3 button { margin-left: auto; } #adj h3 button + button { margin-left: 0; }
+  #adj h3 button.t { height: 24px; padding: 0 8px; font-weight: 400; }
+  #adj .r { display: grid; grid-template-columns: 74px 1fr 38px; align-items: center; gap: 10px; height: 26px; color: var(--dim); }
+  #adj .r input { width: 100%; } #adj .r span:last-child { text-align: right; color: var(--fg); font-variant-numeric: tabular-nums; }
+  #adj #cutV { color: var(--dim); min-height: 17px; }
+  #adj .wide { width: 100%; margin-top: 12px; background: var(--hov); color: var(--fg); }
+  #mini { position: fixed; left: 0; bottom: 0; width: 100vw; height: var(--minih); box-sizing: border-box; display: block; border-top: 1px solid var(--line); background: #0d0e10; cursor: pointer; touch-action: none; }
+  #help { position: fixed; inset: 0; background: #000a; display: none; z-index: 20; align-items: center; justify-content: center; }
+  #help.show { display: flex; }
+  #help .card { width: min(980px, calc(100vw - 48px)); max-height: calc(100vh - 64px); overflow: auto; background: var(--pop); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 16px 48px #000c; padding: 18px 24px 24px; box-sizing: border-box; }
+  #help .hd { display: flex; align-items: center; font-size: 15px; font-weight: 650; } #help .hd button { margin-left: auto; }
+  #help .cols { columns: 2; column-gap: 36px; }
+  #help section { break-inside: avoid; } #help h3 { font-size: 12.5px; margin: 18px 0 6px; }
+  #help dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0; }
+  #help dt { color: var(--fg); white-space: nowrap; } #help dd { margin: 0; color: var(--dim); }
+  kbd { font: 11px/1 inherit; font-family: inherit; background: #2b2e34; border: 1px solid #3a3d44; border-bottom-width: 2px; border-radius: 5px; padding: 1px 6px; color: var(--fg); }
   :root { --xsw: 36vw; --xsh: 58%; }
-  #side { position: fixed; right: 0; top: 35px; bottom: 0; width: var(--xsw); border-left: 1px solid var(--line); background: #000; display: none; flex-direction: column; z-index: 3; }
+  #side { position: fixed; right: 0; top: var(--barh); bottom: 0; width: var(--xsw); border-left: 1px solid var(--line); background: #000; display: none; flex-direction: column; z-index: 3; }
   body.side-on #side { display: flex; }
-  body.side-on #view, body.side-on #mini { width: calc(100vw - var(--xsw) - 1px); }
+  body.side-on #mini { width: calc(100vw - var(--xsw) - 1px); }
+  body.side-on #stage { right: calc(var(--xsw) + 1px); }
   #xs { position: relative; flex: 0 0 var(--xsh); min-height: 60px; overflow: hidden; }
   body.annmin #xs { flex: 1 1 auto; }
   body.noxs #xs, body.noxs #hsplit, body.annmin #hsplit { display: none; }
   #hsplit { flex: 0 0 6px; cursor: row-resize; background: var(--bar); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); touch-action: none; }
-  #vsplit { position: fixed; top: 35px; bottom: 0; right: calc(var(--xsw) - 3px); width: 6px; cursor: col-resize; z-index: 6; display: none; touch-action: none; }
+  #vsplit { position: fixed; top: var(--barh); bottom: 0; right: calc(var(--xsw) - 3px); width: 6px; cursor: col-resize; z-index: 6; display: none; touch-action: none; }
   body.side-on #vsplit { display: block; }
+  body.noxs { --xsw: 330px; } body.side-on.noxs #vsplit { display: none; }      /* no cross-section: the list needs little room */
   #hsplit:hover, #hsplit.drag, #vsplit:hover, #vsplit.drag { background: #3a4a60; }
   #xsc { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
   #xsinfo { position: absolute; left: 8px; right: 8px; top: 6px; pointer-events: none; text-shadow: 0 0 3px #000, 0 0 2px #000; font-variant-numeric: tabular-nums; }
   #xsinfo span { color: var(--dim); font-size: 11px; }
   #xsbtns { position: absolute; right: 6px; bottom: 6px; display: flex; gap: 4px; background: #1c1e21cc; border: 1px solid var(--line); border-radius: 5px; padding: 3px; }
   #toast.info { background: #1b2a21; border-color: #2f6b45; color: #b8f5cc; }
-  #l3d { position: fixed; left: 24px; right: 24px; top: 44px; bottom: 24px; background: #0b0c0e; border: 1px solid var(--line); border-radius: 8px; z-index: 7; display: none; flex-direction: column; overflow: hidden; }
+  #l3d { position: fixed; left: 24px; right: 24px; top: calc(var(--barh) + 10px); bottom: 24px; background: #0b0c0e; border: 1px solid var(--line); border-radius: 8px; z-index: 7; display: none; flex-direction: column; overflow: hidden; }
   #l3d.show { display: flex; }
   #l3dHead { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); flex-wrap: wrap; background: var(--bar); }
   #l3dInfo { color: var(--dim); font-variant-numeric: tabular-nums; flex: 1 1 380px; min-width: 0; }
@@ -67,14 +119,14 @@
   #annBody { overflow-y: auto; min-height: 0; }
   .ar { display: flex; align-items: center; gap: 7px; padding: 3px 8px; cursor: pointer; white-space: nowrap; }
   .ar:hover { background: #262a30; }
-  .ar.sel { background: #2a3442; }
+  .ar.sel { background: var(--sel); }
   .ar .c { width: 9px; height: 9px; border-radius: 2px; flex: none; box-sizing: border-box; }
   .ar .m { margin-left: auto; color: var(--dim); }
-  #ctx { position: fixed; z-index: 9; background: #1c1e21; border: 1px solid var(--line); border-radius: 6px; padding: 4px 0; min-width: 210px; display: none; box-shadow: 0 6px 24px #000a; user-select: none; }
+  #ctx { position: fixed; z-index: 9; background: var(--pop); border: 1px solid var(--line); border-radius: 10px; padding: 6px 0; min-width: 210px; display: none; box-shadow: 0 6px 24px #000a; user-select: none; }
   #ctx .h { padding: 4px 12px 6px; color: var(--dim); border-bottom: 1px solid var(--line); margin-bottom: 3px; white-space: nowrap; }
   #ctx .h b { color: var(--fg); }
   #ctx .i { padding: 5px 12px 5px 26px; cursor: pointer; display: flex; gap: 10px; position: relative; }
-  #ctx .i:hover { background: #2a3442; }
+  #ctx .i:hover { background: var(--sel); }
   #ctx .i .k { margin-left: auto; color: var(--dim); font-size: 10px; }
   #ctx .i.on::before { content: '\2713'; position: absolute; left: 10px; color: var(--acc); }
   #ctx .i.danger { color: #ff8a8a; }
@@ -83,22 +135,24 @@
   #ctx .nm input { background: #121315; color: var(--fg); border: 1px solid var(--line); border-radius: 5px; height: 28px; padding: 0 8px; font: 15px/1 system-ui, sans-serif; }
   #ctx .nm .pal { display: grid; grid-template-columns: repeat(9, 1fr); gap: 3px; }
   #ctx .nm .pal button { background: #24272b; color: var(--fg); border: 1px solid var(--line); border-radius: 4px; height: 27px; font: 16px/1 "Gentium Plus", "GFS Didot", serif; cursor: pointer; padding: 0; }
-  #ctx .nm .pal button:hover { border-color: var(--acc); background: #2a3442; }
+  #ctx .nm .pal button:hover { border-color: var(--acc); background: var(--sel); }
   #ctx .nm .row2 { display: flex; gap: 6px; justify-content: flex-end; color: var(--dim); font-size: 11px; align-items: center; }
   #ctx .nm .row2 span { margin-right: auto; }
+  #ctx .cm { padding: 6px 10px 8px; display: flex; flex-direction: column; gap: 7px; width: 420px; }
+  #ctx .cm textarea { background: #121315; color: var(--fg); border: 1px solid var(--line); border-radius: 5px; padding: 6px 8px; font: 13px/1.4 system-ui, sans-serif; resize: vertical; min-height: 110px; }
   /* strip switch: current scroll + strip on a button, menu grouped by scroll */
-  #swBtn { display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 9px 0 8px; border: 1px solid var(--line); border-radius: 6px; background: #24272b; }
+  #swBtn { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--pop); color: var(--fg); }
   #swBtn:hover { border-color: #3d434b; background: #2a2e33; }
   #swBtn .sc { font-weight: 650; letter-spacing: .2px; }
   #swBtn .st { color: var(--dim); max-width: 230px; overflow: hidden; text-overflow: ellipsis; }
   #swBtn .cv { color: var(--dim); font-size: 9px; margin-left: 1px; }
-  #swMenu { position: fixed; z-index: 9; top: 38px; left: 8px; background: #1c1e21; border: 1px solid var(--line); border-radius: 8px; padding: 6px; min-width: 380px;
+  #swMenu { position: fixed; z-index: 9; top: calc(var(--barh) + 6px); left: 8px; background: var(--pop); border: 1px solid var(--line); border-radius: 12px; padding: 6px; min-width: 380px;
     max-height: calc(100vh - 60px); overflow: auto; display: none; box-shadow: 0 10px 32px #000b; user-select: none; }
   #swMenu .g { padding: 8px 8px 4px; color: var(--dim); font-size: 10.5px; letter-spacing: .6px; text-transform: uppercase; display: flex; gap: 8px; }
   #swMenu .g:not(:first-child) { border-top: 1px solid var(--line); margin-top: 4px; }
   #swMenu .g span { margin-left: auto; text-transform: none; letter-spacing: 0; }
   #swMenu a { display: grid; grid-template-columns: 14px 1fr auto; align-items: center; gap: 2px 8px; padding: 6px 8px; border-radius: 5px; color: var(--fg); text-decoration: none; }
-  #swMenu a:hover { background: #2a3442; }
+  #swMenu a:hover { background: var(--sel); }
   #swMenu a .ck { color: var(--acc); grid-row: span 2; }
   #swMenu a .l { font-weight: 600; }
   #swMenu a .n { color: var(--dim); font-variant-numeric: tabular-nums; font-size: 11px; text-align: right; grid-row: span 2; white-space: nowrap; }
@@ -107,10 +161,10 @@
   #swMenu a.off { opacity: .45; }
   .seg { display: inline-flex; gap: 2px; }
   /* home screen (no dataset open; the app's start page) */
-  #homeP { position: fixed; left: 0; right: 0; top: 35px; bottom: 0; display: none; overflow: auto; background: var(--bg); z-index: 4; }
+  #homeP { position: fixed; left: 0; right: 0; top: var(--barh); bottom: 0; display: none; overflow: auto; background: var(--bg); z-index: 4; }
   body.home #homeP { display: block; }
   body.home #menus .mb[data-m=edit], body.home #menus .mb[data-m=view] { display: none; }
-  body.home #view, body.home #mini, body.home #side, body.home #vsplit, body.home .grp:not(#batchgrp), body.home #status { display: none !important; }
+  body.home #stage, body.home #rail, body.home #mini, body.home #side, body.home #vsplit, body.home #adj, body.home #bar .ds { display: none !important; }
   #homeP .wrap { max-width: 860px; margin: 48px auto; padding: 0 20px; display: flex; flex-direction: column; gap: 18px; }
   #homeP h1 { font-size: 22px; font-weight: 650; margin: 0; }
   #homeP .sub { color: var(--dim); line-height: 1.6; }
@@ -124,11 +178,11 @@
   #homeP .steps { margin: 0; padding-left: 20px; line-height: 1.8; color: var(--fg); }
   /* menu bar + dialogs (12-19) */
   #menus { display: flex; margin-right: 2px; }
-  button.mb { background: transparent; color: var(--fg); border: 0; height: 26px; padding: 0 9px; border-radius: 4px; font: inherit; cursor: default; }
-  button.mb:hover, button.mb.open { background: #2a3442; }
-  #mdrop { position: fixed; z-index: 10; background: #1c1e21; border: 1px solid var(--line); border-radius: 6px; padding: 4px 0; min-width: 270px; display: none; box-shadow: 0 8px 28px #000b; user-select: none; }
+  button.mb { background: transparent; color: var(--fg); border: 0; height: 28px; padding: 0 10px; border-radius: var(--r); font: inherit; cursor: default; }
+  button.mb:hover, button.mb.open { background: var(--sel); }
+  #mdrop { position: fixed; z-index: 10; background: var(--pop); border: 1px solid var(--line); border-radius: 10px; padding: 6px 0; min-width: 270px; display: none; box-shadow: 0 8px 28px #000b; user-select: none; }
   #mdrop .i { display: flex; align-items: center; gap: 14px; padding: 5px 14px 5px 28px; position: relative; cursor: default; white-space: nowrap; }
-  #mdrop .i:hover { background: #2a3442; }
+  #mdrop .i:hover { background: var(--sel); }
   #mdrop .i.dis { opacity: .4; pointer-events: none; }
   #mdrop .i.on::before { content: '\2713'; position: absolute; left: 10px; color: var(--acc); }
   #mdrop .i .k { margin-left: auto; color: var(--dim); font-size: 11px; }
@@ -181,14 +235,14 @@
   button.pri:disabled { opacity: .45; cursor: default; }
   button.sb { background: #2a2e33; color: var(--fg); border: 1px solid var(--line); border-radius: 5px; height: 26px; padding: 0 10px; font: inherit; cursor: pointer; white-space: nowrap; }
   button.sb:hover { border-color: #3d434b; }
-  .tag { display: inline-block; padding: 1px 7px; border-radius: 9px; background: #2a3442; color: #b8d4ff; font-size: 10.5px; margin-left: 4px; }
+  .tag { display: inline-block; padding: 1px 7px; border-radius: 9px; background: var(--sel); color: #b8d4ff; font-size: 10.5px; margin-left: 4px; }
   .tag.g { background: #1b3326; color: #9fe6bd; }
   .tag.w { background: #3b2f12; color: #ffd27a; }
   #l3dHead .vs { width: 1px; height: 18px; background: var(--line); margin: 0 3px; }
   #l3dCur { position: absolute; border: 1.5px solid #fff; border-radius: 50%; pointer-events: none; display: none; box-shadow: 0 0 0 1px #000a; transform: translate(-50%, -50%); }
   #l3dRe.dirty { background: #3b2f12; border-color: #e0a526; color: #ffd27a; }
   #l3dc.paint { cursor: crosshair; }
-  #toast { position: fixed; left: 50%; top: 46px; transform: translateX(-50%); background: #2b1d1d; border: 1px solid #6b2f2f; color: #ffb3b3; padding: 5px 10px; border-radius: 4px; display: none; z-index: 6; }
+  #toast { position: fixed; left: 50%; top: calc(var(--barh) + 58px); transform: translateX(-50%); background: #2b1d1d; border: 1px solid #6b2f2f; color: #ffb3b3; padding: 5px 10px; border-radius: 4px; display: none; z-index: 6; }
 </style>
 </head>
 <body>
@@ -197,68 +251,60 @@
   <div class="grp" id="batchgrp" style="display:none"><button class="t" id="swBtn" title="Switch scroll / strip"><span class="sc"></span><span class="st"></span><span class="cv">&#9660;</span></button></div>
   <div id="swMenu"></div>
   <div id="mdrop"></div>
-  <div class="grp" id="tools">
-    <button class="t" data-tool="pan" title="Pan (H) - drag to move; Space+drag works in every tool">Pan<span class="k">H</span></button>
-    <button class="t" data-tool="mask" title="Mask brush (M) - drag paints, X toggles erase, Shift+drag = rectangle, [ ] or Ctrl+wheel size">Mask<span class="k">M</span></button>
-    <button class="t" data-tool="paint" title="Ink brush (K) - drag paints labels straight onto the strip (full resolution, anywhere). X cycles: ink (cyan, exported as certain ink) -> negative (orange, exported as certain background) -> erase (removes painted ink / negative only). [ ] or Ctrl+wheel size.">Ink brush<span class="k">K</span></button>
-    <button class="t" data-tool="box" title="Box (B) - drag a box; 1 = character (complete), 3 = character (partial), 2 = no ink; click a box to select, Del removes">Box<span class="k">B</span></button>
+  <span class="sp"></span>
+  <div class="grp ds" title="What is shown">
+    <button class="t" id="ctBtn" style="--c:#c9ced6" title="Papyrus scan (C)"><span class="dot"></span>Scan</button>
+    <button class="t" id="inkBtn" style="--c:#ffd200" title="Ink prediction (I)"><span class="dot"></span>Ink</button>
+    <select id="inkSet" style="display:none; max-width:130px" title="Which ink map is shown (J = next). Labels from boxes always use the first map"></select>
+    <button class="t on" id="paintShowBtn" style="--c:var(--paint)" title="Your painted labels (U). Hiding them only changes the view"><span class="dot"></span>My labels</button>
+    <button class="t" id="labBtn" style="--c:#ff4d5e" title="Box labels exactly as the export makes them (P): red = ink, green = background"><span class="dot"></span>Box labels</button>
+    <button class="t" id="refBtn" style="display:none; --c:#ff28c8" title="Reference labels imported for this strip (O): magenta = ink, faint blue = labelled background"><span class="dot"></span>Official</button>
   </div>
-  <div class="grp" id="modeGrp">
-    <button class="t" id="modeBtn" title="Mask: paint / erase (X)    Box: character complete / partial / no ink (1 / 3 / 2)"></button>
+  <span class="vs ds"></span>
+  <div class="grp ds">
+    <button class="t" id="adjBtn" title="Ink strength, scan contrast, label cutoff">Adjust</button>
+    <button class="t" id="sideBtn" title="Side panel: annotations and cross-section (Z)">Side panel</button>
   </div>
-  <div class="grp">
-    <button class="t" id="ctBtn" title="Show CT (C)">CT<span class="k">C</span></button>
-    <button class="t" id="inkBtn" title="Show ink (I)">Ink<span class="k">I</span></button>
-    <label class="s" id="inkOpL" title="Ink opacity">ink <input type="range" id="inkOp" min="0" max="100" value="70"></label>
-    <label class="s" id="inkFlL" title="Ink display cutoff: yellow starts at this ink value (0-255) and gets stronger above it. Default = the strip's background level (p70 of the inked papyrus). 'match ink' uses this value as the label cutoff">ink &ge; <input type="range" id="inkFl" min="0" max="254" value="0"><span id="inkFlV" style="min-width:26px">-</span></label>
-    <label class="s" title="CT contrast window (low / high)">CT <input type="range" id="ctLo" min="0" max="254"><input type="range" id="ctHi" min="1" max="255"></label>
-    <button class="t" id="ctReset" title="Reset the CT contrast window to this strip's default (p1 / p99.5 of the full-resolution CT)">&#8634; CT</button>
-  </div>
-  <div class="grp" id="labGrp">
-    <button class="t" id="labBtn" title="Labels exactly as the export makes them (P): red = ink, green = background, inside the boxes">Labels<span class="k">P</span></button>
-    <button class="t on" id="paintShowBtn" title="Show / hide your ink-brush labels (U): cyan ink, orange negative. Hiding only changes the view; painting while hidden still saves">Brush<span class="k">U</span></button>
-    <button class="t" id="refBtn" style="display:none" title="Reference labels imported for this strip (O): magenta = ink, faint blue = labelled background (e.g. the Vesuvius Challenge's published ink labels)">Official<span class="k">O</span></button>
-    <button class="t" id="pullCtBtn" title="Pull CT for all 3D labels: download the scan around every box once (local cache), so every 3D label opens and recalculates in about a second. Do it after boxing, before 3D annotation.">Pull CT</button>
-    <label class="s" title="Cutoff offset for the box you are annotating (the last one drawn) and every box you draw next: cut = baseline + this offset, baseline = the box's automatic (Otsu) cutoff (auto) or the ink display cutoff (match ink). Boxes drawn before keep their cutoff. Per-box cut of any box: right-click it, Open in editor">cut <input type="range" id="cut" min="-128" max="128" value="0" step="1" disabled><span id="cutV" style="min-width:96px">0</span></label>
-    <button class="t" id="cutAuto" title="Cutoff = each box's automatic (Otsu) cutoff, offset 0, for the box you are annotating and the next ones" disabled>auto</button>
-    <button class="t" id="cutInk" title="Match cutoff to ink: the box you are annotating and every next box use the ink display cutoff (ink &ge;) + the cut offset, so the red label covers what is drawn yellow. Earlier boxes keep theirs" disabled>match ink</button>
-  </div>
-  <div id="status"><span id="pos"></span> &nbsp; <span id="save">-</span></div>
+  <span id="save" class="ds">-</span>
 </div>
-<canvas id="view"></canvas>
+<div id="adj">
+  <div id="adjInk"><h3>Ink prediction</h3>
+    <label class="r" id="inkOpL" title="Ink opacity"><span>Opacity</span><input type="range" id="inkOp" min="0" max="100" value="70"><span id="inkOpV"></span></label>
+    <label class="r" id="inkFlL" title="Yellow starts at this ink value (0-255). Double-click: back to the strip's background level"><span>Threshold</span><input type="range" id="inkFl" min="0" max="254" value="0"><span id="inkFlV">-</span></label></div>
+  <h3>Scan contrast<button class="t" id="ctReset" title="Back to this strip's default">Reset</button></h3>
+  <label class="r"><span>Black at</span><input type="range" id="ctLo" min="0" max="254"><span id="ctLoV"></span></label>
+  <label class="r"><span>White at</span><input type="range" id="ctHi" min="1" max="255"><span id="ctHiV"></span></label>
+  <h3>Box label cutoff<button class="t" id="cutAuto" title="Each box's automatic (Otsu) cutoff, offset 0, for the box you are annotating and the next ones" disabled>Auto</button><button class="t" id="cutInk" title="Use the ink threshold above + the offset, so the red label covers what is drawn yellow. Earlier boxes keep theirs" disabled>Match ink</button></h3>
+  <label class="r" title="Offset for the box you are annotating (the last one drawn) and every box drawn after it"><span>Offset</span><input type="range" id="cut" min="-128" max="128" value="0" step="1" disabled><span id="cutO">0</span></label>
+  <div id="cutV"></div>
+  <button class="t wide" id="pullCtBtn" title="Download the scan around every box once (local cache), so every 3D label opens in about a second">Pull scan for all 3D labels</button>
+</div>
+<div id="rail">
+  <button data-tool="pan" title="Move the view (H). Space + drag works in every tool"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18M12 3l-2.5 2.5M12 3l2.5 2.5M12 21l-2.5-2.5M12 21l2.5-2.5M3 12l2.5-2.5M3 12l2.5 2.5M21 12l-2.5-2.5M21 12l-2.5 2.5"/></svg>Move</button>
+  <hr>
+  <button data-tool="paint" data-mode="ink" style="--c:var(--paint)" title="Paint ink (K)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4c-4 1.5-8.5 5.5-10.5 9l1.8 1.8C15 12.700 18.700 8 20 4z"/><path d="M9.300 13.200c-2.300 0-3.600 1.500-3.800 3.600-.1 1.300-.8 2.200-1.800 2.700 3.800 1 7.600-.2 7.800-4"/></svg>Ink</button>
+  <button data-tool="paint" data-mode="bg" style="--c:var(--paintneg)" title="Paint 'certainly not ink' (G)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M6.500 17.500l11-11"/></svg>Not ink</button>
+  <button data-tool="paint" data-mode="erase" title="Erase painted ink and not-ink (E)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.500 19.500L4 15a1.600 1.600 0 010-2.300l8.700-8.700a1.600 1.600 0 012.300 0l5 5a1.600 1.600 0 010 2.300l-8.200 8.200z"/><path d="M8.300 8.400l7.300 7.300M8.500 19.500H20"/></svg>Eraser</button>
+  <hr>
+  <button data-tool="mask" style="--c:#ff6a6a" title="Mask out bad areas (M)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 12l8-8M4 19.500L19.500 4M12 20l8-8"/></svg>Mask</button>
+  <button data-tool="box" style="--c:var(--char)" title="Box a letter (B)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 011-1h3M16 4h3a1 1 0 011 1v3M20 16v3a1 1 0 01-1 1h-3M8 20H5a1 1 0 01-1-1v-3"/><path d="M9 15.500l3-7 3 7M10 13.300h4"/></svg>Box</button>
+  <span class="sp"></span>
+  <button id="undoBtn" title="Undo (Ctrl+Z)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6L4.500 10.500 9 15"/><path d="M4.500 10.500H14a5 5 0 010 10h-3"/></svg>Undo</button>
+  <button id="helpBtn" title="Keyboard shortcuts (?)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.500"/><path d="M9.700 9.500a2.400 2.400 0 114 1.800c-.9.8-1.700 1.200-1.700 2.400M12 16.600v.1"/></svg>Help</button>
+</div>
+<div id="stage">
+  <canvas id="cBase"></canvas><canvas id="cPaint"></canvas><canvas id="cMask"></canvas><canvas id="view"></canvas>
+  <div id="brushCur"></div>
+  <div id="opts" class="pill">
+    <span class="seg" id="optMask"><button class="t" data-mm="add">Mask</button><button class="t" data-mm="remove">Unmask</button></span>
+    <span class="seg" id="optBox"><button class="t" data-bc="char" title="1">Whole letter</button><button class="t" data-bc="charp" title="3">Partial letter</button><button class="t" data-bc="noink" title="2">No ink</button><button class="t" data-bc="note" title="4">Comment</button></span>
+    <span class="seg" id="optSize" style="align-items:center; gap:8px"><span class="nm">Size</span><input type="range" id="brushR" min="0" max="100" step="0.5" title="[ and ], or Ctrl + wheel"><span class="v" id="brushV"></span></span>
+  </div>
+  <div id="hud" class="pill"><button class="t" id="zOut" title="Zoom out (-)">&minus;</button><span id="zoomV"></span><button class="t" id="zIn" title="Zoom in (+)">+</button><button class="t" id="zFit" title="Fit the strip height (F)">Fit</button><span id="pos"></span></div>
+</div>
 <canvas id="mini"></canvas>
 <div id="side"><div id="xs"><canvas id="xsc"></canvas><div id="xsinfo"></div><div id="xsbtns"><button class="t" id="xsR" title="our turns' rings (R)">rings<span class="k">R</span></button></div></div><div id="hsplit" title="Drag: z-slice / annotations heights"></div><div id="ann"><div id="annHead" title="Annotations (N): click a row to go to the box, right-click for its menu; click here to fold"><span id="annTitle">Annotations</span><span id="annTog">&#x25BE;</span></div><div id="annBody"></div></div></div><div id="vsplit" title="Drag: strip / side panel width"></div>
-<div id="help">
-  <table>
-    <tr><td>wheel, + -</td><td>zoom (at cursor / centre); in Mask, Ctrl+wheel = brush size</td></tr>
-    <tr><td>drag / Space+drag</td><td>pan (Pan tool / any tool)</td></tr>
-    <tr><td>Shift+wheel, trackpad</td><td>scroll left / right</td></tr>
-    <tr><td>A D or ← →</td><td>scroll one screen</td></tr>
-    <tr><td>, .</td><td>previous / next turn</td></tr>
-    <tr><td>Home End</td><td>strip start / end</td></tr>
-    <tr><td>Ctrl+click</td><td>mark a point (blue) and show its z cross-section on the right</td></tr>
-    <tr><td>Z</td><td>cross-section panel on / off (in it: wheel zoom, drag pan, Shift+wheel z, Ctrl+click a ring = jump, R rings on / off)</td></tr>
-    <tr><td>F</td><td>fit strip height</td></tr>
-    <tr><td>minimap</td><td>click or drag to jump</td></tr>
-    <tr><td>M</td><td>mask brush; X paint/erase; Shift+drag rectangle; [ ] or hold Ctrl + wheel: brush size</td></tr>
-    <tr><td>U</td><td>show / hide your ink-brush labels (view only)</td></tr>
-    <tr><td>K</td><td>ink brush: paint labels straight onto the strip (full resolution, no box needed); X cycles ink (cyan, certain ink) / negative (orange, certain background) / erase; [ ] or Ctrl + wheel: size</td></tr>
-    <tr><td>B</td><td>box; 1 character (complete), 3 character (partial), 2 no ink; click selects, Del removes; with a box selected 1 / 2 / 3 change its class and its edges / corners drag to resize</td></tr>
-    <tr><td>N</td><td>annotations list (bottom right) open / folded: click a row = go to the box, right-click = its menu</td></tr>
-    <tr><td>right-click a box</td><td>menu: name the letter (F2: type it or click a Greek letter; ? marks an uncertain reading), open in the 3D label editor, zoom to it, change its class, delete</td></tr>
-    <tr><td>P</td><td>labels on / off: red ink (prediction &ge; the box's cut), green background (complete boxes, no-ink boxes)</td></tr>
-    <tr><td>L</td><td>letter examples: pick a Greek letter, see every box named with it in this scroll's datasets (click one to go to it)</td></tr>
-    <tr><td>O</td><td>reference labels on / off (when the strip has imported ones, e.g. the official PHerc0139 labels): magenta ink, faint blue labelled background</td></tr>
-    <tr><td>cut, auto, match ink</td><td>cutoff for the box you are annotating (the last one drawn) and every box drawn after it = baseline + offset (slider, starts at 0); earlier boxes keep theirs. Baseline: auto = Otsu in each box; match ink = the ink display cutoff (ink &ge;). Any box's own cut: right-click it, Open in editor</td></tr>
-    <tr><td>ink &ge;</td><td>ink display cutoff: yellow starts at this ink value (default: the strip's background level)</td></tr>
-    <tr><td>V</td><td>3D label editor of the selected box (ink from the verso face to the void, background slab to the surface)</td></tr>
-    <tr><td>in the 3D editor</td><td>R rotate, I paint ink, N paint non-ink, E erase; [ ] or Ctrl+wheel brush size; Enter recalculate; 1 / 3 / 2 class; Ctrl+Z undo; Esc close</td></tr>
-    <tr><td>File menu</td><td>Import data (Ctrl+O): a folder with tifxyz meshes + CT / ink / labels, or a .twill / .trill; Export .trill (3D + 2D) / .twill (2D); where the files are</td></tr>
-    <tr><td>C I</td><td>toggle CT / ink</td></tr>
-    <tr><td>Ctrl+Z</td><td>undo last edit (mask or box)</td></tr>
-    <tr><td>Esc</td><td>cancel drag / clear selection</td></tr>
-  </table>
-</div>
+<div id="help"><div class="card"><div class="hd">Keyboard shortcuts<button class="t" id="helpX">Close</button></div><div class="cols"><section><h3>Paint</h3><dl><dt><kbd>K</kbd></dt><dd>ink brush</dd><dt><kbd>G</kbd></dt><dd>not ink</dd><dt><kbd>E</kbd></dt><dd>eraser: removes painted ink and not-ink</dd><dt><kbd>X</kbd></dt><dd>next of the three</dd><dt><kbd>[</kbd> <kbd>]</kbd> or Ctrl + wheel</dt><dd>brush size</dd><dt><kbd>U</kbd></dt><dd>show or hide your painted labels</dd><dt><kbd>Ctrl</kbd> <kbd>Z</kbd></dt><dd>undo</dd></dl></section><section><h3>Move around</h3><dl><dt>wheel, <kbd>+</kbd> <kbd>-</kbd></dt><dd>zoom</dd><dt><kbd>H</kbd> drag, or Space + drag</dt><dd>move</dd><dt>Shift + wheel</dt><dd>scroll left or right</dd><dt><kbd>A</kbd> <kbd>D</kbd> or arrows</dt><dd>one screen left or right</dd><dt><kbd>,</kbd> <kbd>.</kbd></dt><dd>previous or next turn</dd><dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>ends of the strip</dd><dt><kbd>F</kbd></dt><dd>fit the height</dd><dt>overview at the bottom</dt><dd>click or drag to jump</dd></dl></section><section><h3>Show</h3><dl><dt><kbd>C</kbd></dt><dd>scan</dd><dt><kbd>I</kbd></dt><dd>ink prediction</dd><dt><kbd>J</kbd></dt><dd>next ink map</dd><dt><kbd>P</kbd></dt><dd>box labels as exported: red ink, green background</dd><dt><kbd>O</kbd></dt><dd>official labels, if the strip has them</dd><dt><kbd>Z</kbd></dt><dd>side panel</dd><dt><kbd>N</kbd></dt><dd>fold the annotations list</dd><dt>Ctrl + click</dt><dd>cross-section at that point; in it, wheel zooms, Shift + wheel steps z, Ctrl + click a ring jumps there, <kbd>R</kbd> rings</dd></dl></section><section><h3>Mask</h3><dl><dt><kbd>M</kbd></dt><dd>mask brush</dd><dt><kbd>X</kbd></dt><dd>mask or unmask</dd><dt>Shift + drag</dt><dd>mask a rectangle</dd></dl></section><section><h3>Boxes</h3><dl><dt><kbd>B</kbd></dt><dd>box tool: drag around a letter</dd><dt><kbd>1</kbd> <kbd>3</kbd> <kbd>2</kbd></dt><dd>whole letter, partial letter, no ink</dd><dt><kbd>4</kbd></dt><dd>comment box</dd><dt>click, drag an edge</dt><dd>select, resize</dd><dt><kbd>F2</kbd></dt><dd>name the letter</dd><dt><kbd>L</kbd></dt><dd>letter examples</dd><dt><kbd>V</kbd></dt><dd>3D label editor</dd><dt><kbd>Del</kbd></dt><dd>delete the box</dd><dt>right-click</dt><dd>all box actions</dd></dl></section><section><h3>3D label editor</h3><dl><dt><kbd>R</kbd> <kbd>I</kbd> <kbd>N</kbd> <kbd>E</kbd></dt><dd>rotate, ink, not ink, erase</dd><dt><kbd>Enter</kbd></dt><dd>recalculate</dd><dt><kbd>C</kbd> <kbd>L</kbd></dt><dd>scan overlay, label view</dd><dt><kbd>Esc</kbd></dt><dd>close</dd></dl></section></div></div></div>
 <div id="toast"></div>
 <div id="ctx"></div>
 <div id="l3d">
@@ -299,7 +345,11 @@
 'use strict';
 // ------------------------------------------------------------------------------------------------------------------ state
 const $ = (id) => document.getElementById(id);
-const cv = $('view'), ctx = cv.getContext('2d'), mini = $('mini'), mctx = mini.getContext('2d');
+const cv = $('view'), ctx = cv.getContext('2d');                          // top canvas: boxes, turn lines, marks; takes the mouse
+const LAY = {};                                           // picture layers under it, each redrawn only when something on it changed
+for (const [k, id, o] of [['base', 'cBase', { alpha: false }], ['paint', 'cPaint', {}], ['mask', 'cMask', {}]]) LAY[k] = { c: $(id), g: $(id).getContext('2d', o), key: '', gen: 0, want: new Map(), busy: 0, dirty: [], blank: false };
+const layOf = (kind) => LAY[kind] || LAY.base;
+const mini = $('mini'), mctx = mini.getContext('2d');
 let INFO = null, INKED = new Set();                                       // /api/info
 const S = {
   cx: 0, cy: 0, s: 1,                                   // view centre (level-0 strip px) and scale (CSS px per strip px)
@@ -313,13 +363,15 @@ let W = 0, H = 0, DPR = 1;
 // ------------------------------------------------------------------------------------------------------------------ tiles
 const T = 512;
 const cache = new Map();                                // key -> {img, state: 'loading'|'ok'|'err', t}
-const CACHE_MAX = 900, MAX_INFLIGHT = 10;
-let inflight = 0; const wanted = new Map();             // key -> {url, prio}
+const CACHE_MAX = 700, MAX_INFLIGHT = 6;                // a browser opens at most 6 connections to one server
+let inflight = 0; const ahead = new Map();              // neighbours of the view, loaded when nothing visible is missing
+const EMPTY = { empty: true };                           // tile with nothing on it: kept in the cache, never drawn
 const maskVer = new Map(), paintVer = new Map();                              // `${L}/${tx}/${ty}` -> version (bumped by edits)
 
+const inkQ = () => (S.inkSet ? `&set=${encodeURIComponent(S.inkSet)}` : '');            // chosen ink map (strips with several)
 function tileUrl(kind, L, tx, ty) {                     // sid: strip id (tiles are cached by the browser)
   if (kind === 'ct') return `/tile/ct/${L}/${tx}/${ty}.png?lo=${S.ctLo}&hi=${S.ctHi}&sid=${INFO.sid}`;
-  if (kind === 'ink') return `/tile/ink/${L}/${tx}/${ty}.png?fl=${S.inkFl}&sid=${INFO.sid}`;
+  if (kind === 'ink') return `/tile/ink/${L}/${tx}/${ty}.png?fl=${S.inkFl}${inkQ()}&sid=${INFO.sid}`;
   if (kind === 'lab') return `/tile/lab/${L}/${tx}/${ty}.png?v=${LABV}&sid=${INFO.sid}&s=${SESSION}`;
   if (kind === 'ref') return `/tile/ref/${L}/${tx}/${ty}.png?sid=${INFO.sid}`;
   if (kind === 'paint') return `/tile/paint/${L}/${tx}/${ty}.png?v=${paintVer.get(`${L}/${tx}/${ty}`) || 0}&sid=${INFO.sid}&s=${SESSION}`;
@@ -333,27 +385,48 @@ function getTile(kind, L, tx, ty, prio) {
   const e = cache.get(url);
   const vk = (kind === 'paint' || kind === 'mask') ? `${kind}/${L}/${tx}/${ty}` : null;   // edited layers: last loaded version of this tile
   if (e) { cache.delete(url); cache.set(url, e); if (e.state === 'ok') { if (vk && lastOk.get(vk) !== e.img) { lastOk.delete(vk); lastOk.set(vk, e.img); if (lastOk.size > 1500) lastOk.delete(lastOk.keys().next().value); } return e.img; } return vk ? lastOk.get(vk) || null : null; }   // LRU touch
-  const w = wanted.get(url); if (!w || prio < w.prio) wanted.set(url, { url, prio });
+  const wm = layOf(kind).want, w = wm.get(url); if (!w || prio < w.prio) wm.set(url, { url, prio, kind, L, tx, ty });
   return vk ? lastOk.get(vk) || null : null;            // shown until the new version arrives: no blink after a stroke
 }
 const lastOk = new Map();
+const probeG = new OffscreenCanvas(T, T).getContext('2d', { willReadFrequently: true });
+function isBlank(bm) {                                    // servers started before 12-29 send empty tiles as transparent images
+  probeG.clearRect(0, 0, T, T); probeG.drawImage(bm, 0, 0); const a = new Uint32Array(probeG.getImageData(0, 0, T, T).data.buffer);
+  for (let i = 0; i < a.length; i++) if (a[i]) return false; return true;
+}
+async function loadTile(w) {                              // fetched and decoded off the drawing thread
+  const ent = { img: null, state: 'loading' }, Y = layOf(w.kind); cache.set(w.url, ent); inflight++; Y.busy++;
+  try {
+    const r = await fetch(w.url);
+    if (r.status === 204) ent.img = EMPTY;
+    else if (r.status === 404) { ent.state = 'none'; }
+    else {
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const bm = await createImageBitmap(await r.blob());
+      if (w.kind !== 'ct' && w.kind !== 'ink' && w.kind !== 'ref' && isBlank(bm)) { bm.close(); ent.img = EMPTY; } else ent.img = bm;
+    }
+    if (ent.state === 'loading') ent.state = 'ok';
+  } catch (e) { ent.state = 'err'; setTimeout(() => { if (cache.get(w.url) === ent) cache.delete(w.url); Y.gen++; redrawLite(); }, 3000); }
+  inflight--; Y.busy--;
+  if (Y !== LAY.base) { const o = lastOk.get(`${w.kind}/${w.L}/${w.tx}/${w.ty}`); if (ent.img !== EMPTY || pending.length || (o && o !== EMPTY)) Y.gen++; }
+  else if (ent.img && ent.img !== EMPTY) { const q = T * 2 ** w.L; Y.dirty.push([w.tx * q, w.ty * q, (w.tx + 1) * q, (w.ty + 1) * q]); }      // repaint just this tile's place
+  redrawLite(); pump();
+}
 function pump() {
-  if (inflight >= MAX_INFLIGHT || wanted.size === 0) return;
-  const list = [...wanted.values()].sort((a, b) => a.prio - b.prio);
-  for (const w of list) {
-    if (inflight >= MAX_INFLIGHT) break;
-    wanted.delete(w.url);
-    if (cache.has(w.url)) continue;
-    const img = new Image(), ent = { img, state: 'loading', t: performance.now() };
-    cache.set(w.url, ent); inflight++;
-    img.onload = () => { ent.state = 'ok'; inflight--; redraw(); pump(); };
-    img.onerror = () => { ent.state = 'err'; inflight--; setTimeout(() => { if (cache.get(w.url) === ent) cache.delete(w.url); }, 3000); pump(); };
-    img.src = w.url;
+  if (inflight < MAX_INFLIGHT) {
+    const list = []; for (const k in LAY) for (const w of LAY[k].want.values()) list.push(w);
+    list.sort((a, b) => a.prio - b.prio);
+    for (const w of list) {
+      if (inflight >= MAX_INFLIGHT) break;
+      layOf(w.kind).want.delete(w.url);
+      if (!cache.has(w.url)) loadTile(w);
+    }
+    if (!list.length) for (const w of ahead.values()) { if (inflight >= 3) break; ahead.delete(w.url); if (!cache.has(w.url)) loadTile(w); }
   }
-  while (cache.size > CACHE_MAX) {                      // evict least recently used finished tiles
-    const k = cache.keys().next().value, e = cache.get(k);
-    if (e.state === 'loading') { cache.delete(k); cache.set(k, e); break; }
-    e.img.src = ''; cache.delete(k);
+  while (cache.size > CACHE_MAX) {                      // drop the tiles not used for longest
+    const k = cache.keys().next().value, e = cache.get(k); cache.delete(k);
+    if (e.state === 'loading') { cache.set(k, e); break; }
+    if (e.img && e.img.close && !/^\/tile\/(paint|mask)\//.test(k)) e.img.close();       // edited layers: lastOk may still show it
   }
 }
 
@@ -376,11 +449,13 @@ function turnIndexAt(x) {                               // turns are laid left t
 }
 
 // ------------------------------------------------------------------------------------------------------------------ drawing
-let rafPending = false;
-function redraw() { if (!rafPending) { rafPending = true; requestAnimationFrame(draw); } }
-function drawLayer(kind, L, alpha) {
+let rafPending = false, topDirty = true;
+function redrawLite() { if (!rafPending) { rafPending = true; requestAnimationFrame(draw); } }      // picture layers that changed + position; not the boxes
+function redraw() { topDirty = true; redrawLite(); }
+function drawLayer(g, kind, L, alpha, R) {              // R: strip rectangle to draw (default the whole view); returns the number of tiles drawn
+  let n = 0;
   const [lh, lw] = levelDims(L), f = 2 ** L, span = T * f;
-  const [x0, y0] = toStrip(0, 0), [x1, y1] = toStrip(W, H);
+  const [x0, y0, x1, y1] = R || [...toStrip(0, 0), ...toStrip(W, H)];
   const tx0 = Math.max(0, Math.floor(x0 / span)), tx1 = Math.min(Math.ceil(lw / T) - 1, Math.floor(x1 / span));
   const ty0 = Math.max(0, Math.floor(y0 / span)), ty1 = Math.min(Math.ceil(lh / T) - 1, Math.floor(y1 / span));
   const top = INFO.levels - 1;                          // always keep the coarsest tiles of the view: instant fallback after a long jump
@@ -389,7 +464,7 @@ function drawLayer(kind, L, alpha) {
     for (let ty = Math.max(0, Math.floor(y0 / ts)); ty <= Math.min(Math.ceil(th / T) - 1, Math.floor(y1 / ts)); ty++)
       for (let tx = Math.max(0, Math.floor(x0 / ts)); tx <= Math.min(Math.ceil(tw / T) - 1, Math.floor(x1 / ts)); tx++) getTile(kind, top, tx, ty, -1);
   }
-  ctx.globalAlpha = alpha;
+  g.globalAlpha = alpha;
   for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
     const rx0 = tx * span, ry0 = ty * span, rx1 = Math.min(INFO.width, rx0 + span), ry1 = Math.min(INFO.height, ry0 + span);
     const [cxs, cys] = [(rx0 + rx1) / 2, (ry0 + ry1) / 2];
@@ -402,31 +477,104 @@ function drawLayer(kind, L, alpha) {
       }
       if (!img) continue;
     }
+    if (img === EMPTY) continue;
     const af = 2 ** sL, ax0 = atx * T * af, ay0 = aty * T * af;  // strip origin of the image actually drawn
     const sx = (rx0 - ax0) / af, sy = (ry0 - ay0) / af, sw = (rx1 - rx0) / af, sh = (ry1 - ry0) / af;
-    const cw = Math.min(sw, img.naturalWidth - sx), ch = Math.min(sh, img.naturalHeight - sy);
+    const cw = Math.min(sw, img.width - sx), ch = Math.min(sh, img.height - sy);
     if (cw <= 0 || ch <= 0) continue;
     const [dx, dy] = toScreen(rx0, ry0);
-    ctx.drawImage(img, sx, sy, cw, ch, dx, dy, cw * af * S.s, ch * af * S.s);
+    const px = (v) => Math.round(v * DPR + 1e-4) / DPR, ax = px(dx), ay = px(dy);     // edges on whole screen pixels: no hairlines between tiles
+    g.drawImage(img, sx, sy, cw, ch, ax, ay, px(dx + cw * af * S.s) - ax, px(dy + ch * af * S.s) - ay); n++;
   }
-  ctx.globalAlpha = 1;
+  g.globalAlpha = 1; return n;
+}
+function lookAhead(L) {                                    // one ring of tiles around the view, so a pan finds them ready
+  ahead.clear(); const [lh, lw] = levelDims(L), span = T * 2 ** L, [x0, y0] = toStrip(0, 0), [x1, y1] = toStrip(W, H);
+  const a0 = Math.floor(x0 / span), a1 = Math.floor(x1 / span), b0 = Math.floor(y0 / span), b1 = Math.floor(y1 / span);
+  if ((a1 - a0 + 3) * (b1 - b0 + 3) > 220) return;
+  for (let ty = b0 - 1; ty <= b1 + 1; ty++) for (let tx = a0 - 1; tx <= a1 + 1; tx++) {
+    if ((tx >= a0 && tx <= a1 && ty >= b0 && ty <= b1) || tx < 0 || ty < 0 || tx * T >= lw || ty * T >= lh) continue;
+    for (const kind of ['ct', 'ink']) if (kind === 'ct' ? S.showCT : S.showInk && INFO.has_ink) { const url = tileUrl(kind, L, tx, ty); if (!cache.has(url)) ahead.set(url, { url, kind, L, tx, ty }); }
+  }
+}
+const isPaint = (p) => p.mode === 'ink' || p.mode === 'bg' || p.mode === 'erase';
+let pendRev = 0;                                          // bumped whenever the list of pending strokes changes
+function pendAdd(p) { pending.push(p); pendRev++; return p; }
+function pendDel(p) { const i = pending.indexOf(p); if (i >= 0) { pending.splice(i, 1); pendRev++; } }
+function pendStyle(g, p) {
+  const del = p.mode === 'erase' || p.mode === 'remove'; g.globalCompositeOperation = del ? 'destination-out' : 'source-over';
+  g.fillStyle = g.strokeStyle = del ? '#000' : p.mode === 'add' ? '#ff3030' : p.mode === 'ink' ? '#00e6ff' : 'rgb(255,150,50)';
+}
+function pendDraw(g, p, from) {                          // a stroke from point `from` on, or a rectangle
+  g.save(); pendStyle(g, p);
+  if (p.kind === 'rect') { const [a, b] = toScreen(p.x0, p.y0), [c, e] = toScreen(p.x1, p.y1); g.fillRect(a, b, c - a, e - b); }
+  else {
+    const q = p.pts; g.lineCap = g.lineJoin = 'round'; g.lineWidth = 2 * p.r * S.s; g.beginPath();
+    if (q.length === 1) { const [a, b] = toScreen(...q[0]); g.arc(a, b, p.r * S.s, 0, 2 * Math.PI); g.fill(); }
+    else { for (let i = Math.max(0, from - 1); i < q.length; i++) { const [a, b] = toScreen(q[i][0], q[i][1]); i > Math.max(0, from - 1) ? g.lineTo(a, b) : g.moveTo(a, b); } g.stroke(); }
+  }
+  g.restore();
+}
+function drawEdits(k, L, v) {                            // ink-brush or mask layer: tiles, then the strokes the server has not drawn yet
+  const Y = LAY[k], mine = (p) => isPaint(p) === (k === 'paint'), live = S.drag && S.drag.preview && mine(S.drag.preview) ? S.drag.preview : null;
+  const shown = k === 'mask' || S.showPaint !== false, key = [v, Y.gen, Y.rev || 0, pendRev, shown].join('|');
+  if (key === Y.key) { if (live && live.pts.length > live.n) { pendDraw(Y.g, live, live.n); live.n = live.pts.length; } return; }      // same view: only the new piece of the stroke
+  Y.key = key; Y.want.clear(); Y.g.setTransform(DPR, 0, 0, DPR, 0, 0); if (!Y.blank) Y.g.clearRect(0, 0, W, H); Y.g.imageSmoothingEnabled = S.s * DPR < 2;
+  let n = shown ? drawLayer(Y.g, k, L, 1) : 0;
+  for (const p of pending) if (mine(p)) { pendDraw(Y.g, p, 0); n++; if (p === live) p.n = p.pts.length; }
+  Y.blank = !n;
+  if (!Y.want.size && !Y.busy) for (const p of [...pending]) if (p.done && mine(p)) { pendDel(p); redrawLite(); }      // the new tiles are in: they show the stroke now
+}
+function drawBase(B, L) {                                // scan, ink, labels: after a move the old picture is shifted and only the new edge is drawn
+  const g = B.g, w = B.c.width, h = B.c.height;
+  const key = [S.s, W, H, DPR, B.gen, S.showCT, S.ctLo, S.ctHi, S.showInk, S.inkOp, S.inkFl, S.inkSet, S.showRef, S.showLab, LABV].join('|');
+  const q = S.s * DPR, fx = (B.cx - S.cx) * q, fy = (B.cy - S.cy) * q, mx = Math.round(fx), my = Math.round(fy);
+  let rects = null;                                       // device px [x0, y0, x1, y1]
+  if (key === B.key && Math.abs(fx - mx) < 0.004 && Math.abs(fy - my) < 0.004 && Math.abs(mx) < w * 0.7 && Math.abs(my) < h * 0.7 && B.dirty.length <= 24) {
+    if (!mx && !my && !B.dirty.length) return;
+    rects = B.dirty.map(([a, b, c, d]) => { const [u0, v0] = toScreen(a, b), [u1, v1] = toScreen(c, d); return [u0 * DPR, v0 * DPR, u1 * DPR, v1 * DPR]; });
+    if (mx || my) {
+      g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'copy'; g.drawImage(B.c, mx, my); g.globalCompositeOperation = 'source-over';
+      if (mx) rects.push(mx > 0 ? [0, 0, mx + 1, h] : [w + mx - 1, 0, w, h]);
+      if (my) rects.push(my > 0 ? [0, 0, w, my + 1] : [0, h + my - 1, w, h]);
+      B.cx -= mx / q; B.cy -= my / q;
+      const [x0, y0] = toStrip(0, 0), [x1, y1] = toStrip(W, H);              // tiles that left the view are no longer wanted
+      for (const [u, t] of B.want) { const f = T * 2 ** t.L; if ((t.tx + 1) * f < x0 || t.tx * f > x1 || (t.ty + 1) * f < y0 || t.ty * f > y1) B.want.delete(u); else if (t.prio >= 0) t.prio = Math.hypot((t.tx + 0.5) * f - S.cx, (t.ty + 0.5) * f - S.cy) / f; }
+    }
+  } else { B.key = key; B.cx = S.cx; B.cy = S.cy; B.want.clear(); rects = [[0, 0, w, h]]; }
+  B.dirty = [];
+  for (const r of rects) {
+    const a = Math.max(0, Math.floor(r[0]) - 1), b = Math.max(0, Math.floor(r[1]) - 1), c = Math.min(w, Math.ceil(r[2]) + 1), d = Math.min(h, Math.ceil(r[3]) + 1); if (c <= a || d <= b) continue;
+    g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.beginPath(); g.rect(a, b, c - a, d - b); g.clip(); g.fillStyle = '#000'; g.fillRect(a, b, c - a, d - b);
+    g.setTransform(DPR, 0, 0, DPR, 0, 0); g.imageSmoothingEnabled = q < 2;    // voxel-sharp when zoomed in, smooth when zoomed out (as VC3D)
+    const R = [...toStrip(a / DPR, b / DPR), ...toStrip(c / DPR, d / DPR)];
+    if (S.showCT) drawLayer(g, 'ct', L, 1, R);
+    if (S.showInk && INFO.has_ink) drawLayer(g, 'ink', L, S.inkOp, R);
+    if (S.showRef && INFO.has_ref) drawLayer(g, 'ref', L, 0.75, R);
+    if (S.showLab) drawLayer(g, 'lab', L, 0.8, R);
+    g.restore();
+  }
+  if (!B.want.size && !B.busy) lookAhead(L);
 }
 function draw() {
-  rafPending = false; if (!INFO) return;
-  wanted.clear();                                       // only tiles visible in this frame are requested
-  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
-  const L = levelFor(S.s);
-  ctx.imageSmoothingEnabled = S.s * DPR < 2;            // voxel-sharp when zoomed in, smooth when zoomed out (as VC3D)
-  if (S.showCT) drawLayer('ct', L, 1);
-  if (S.showInk && INFO.has_ink) drawLayer('ink', L, S.inkOp);
-  if (S.showRef && INFO.has_ref) drawLayer('ref', L, 0.75);
-  if (S.showLab) drawLayer('lab', L, 0.8);
-  if (S.showPaint !== false) drawLayer('paint', L, 0.9);
-  drawLayer('mask', L, 0.42);
-  drawPending();
-  drawTurns(); drawBoxes(); drawOverlay(); drawProbe();
-  pump(); drawMini(); updateStatus();
+  rafPending = false; if (!INFO || INFO.home) return;
+  const L = levelFor(S.s), v = [S.cx, S.cy, S.s, W, H, DPR].join(','), B = LAY.base;
+  drawBase(B, L);
+  drawEdits('paint', L, v); drawEdits('mask', L, v);
+  if (topDirty || v !== draw.v) {
+    topDirty = false; ctx.setTransform(DPR, 0, 0, DPR, 0, 0); ctx.clearRect(0, 0, W, H);
+    drawTurns(); drawBoxes(); drawOverlay(); drawProbe();
+  }
+  draw.v = v; moveBrush(); pump(); drawMini(v); updateStatus();
+}
+function moveBrush() {                                   // brush outline: one page element that is only shifted, nothing is redrawn
+  const e = $('brushCur'), m = S.mouse, d = S.drag, on = (S.tool === 'mask' || S.tool === 'paint') && m && !S.space && !(d && (d.kind === 'mrect' || d.kind === 'pan'));
+  if (!on) { if (e._on) { e.style.display = 'none'; e._on = false; } return; }
+  if (!e._on) { e.style.display = 'block'; e._on = true; }
+  const r = Math.max(1.5, S.brush * S.s), c = S.tool === 'paint' ? { ink: '#00e6ff', bg: '#ff9632', erase: '#fff' }[S.paintMode] : S.maskMode === 'add' ? '#ff5050' : '#fff';
+  if (e._r !== r) { e._r = r; e.style.width = e.style.height = `${2 * r}px`; }
+  if (e._c !== c) { e._c = c; e.style.borderColor = c; }
+  e.style.transform = `translate(${m.sx - r}px, ${m.sy - r}px)`;
 }
 function drawTurns() {
   ctx.save(); ctx.lineWidth = 1; ctx.font = '11px system-ui, sans-serif'; ctx.textBaseline = 'top';
@@ -445,8 +593,9 @@ function drawTurns() {
 function boxRect(b) { const [a, c] = toScreen(b.x0, b.y0), [d, e] = toScreen(b.x1, b.y1); return [a, c, d - a, e - c]; }
 function drawBoxes() {
   ctx.save(); ctx.font = '11px system-ui, sans-serif'; ctx.textBaseline = 'bottom';
-  for (const b of S.boxes) {
+  for (const b of newBoxes.size ? [...S.boxes, ...newBoxes.values()] : S.boxes) {
     const [x, y, w, h] = boxRect(b); if (x > W || y > H || x + w < 0 || y + h < 0) continue;
+    if (b.cls === 'note') { drawNote(b, x, y, w, h); continue; }
     const col = b.cls === 'noink' ? getVar('--noink') : getVar('--char');
     ctx.lineWidth = S.sel === b.id ? 2.5 : 1.5; ctx.strokeStyle = col; ctx.setLineDash(b.cls === 'char' ? [] : b.cls === 'charp' ? [2, 3] : [6, 4]);
     ctx.strokeRect(Math.round(x) + 0.5, Math.round(y) + 0.5, Math.round(w), Math.round(h));
@@ -457,6 +606,18 @@ function drawBoxes() {
   }
   ctx.restore();
 }
+function drawNote(b, x, y, w, h) {                     // comment box: orange dashed outline, its text in a dark label above it
+  const col = getVar('--note'); ctx.lineWidth = S.sel === b.id ? 2.5 : 1.8; ctx.strokeStyle = col; ctx.setLineDash([8, 4]);
+  ctx.strokeRect(Math.round(x) + 0.5, Math.round(y) + 0.5, Math.round(w), Math.round(h)); ctx.setLineDash([]);
+  if (S.sel === b.id) { ctx.fillStyle = col + '1f'; ctx.fillRect(x, y, w, h); }
+  const txt = (b.text || '(empty comment: F2 to write)').replace(/\s+/g, ' '); ctx.font = '13px system-ui, sans-serif';
+  const maxW = Math.max(220, Math.min(560, w)), lines = []; let cur = '';
+  for (const wd of txt.split(' ')) { const t = cur ? cur + ' ' + wd : wd; if (ctx.measureText(t).width > maxW && cur) { lines.push(cur); cur = wd; } else cur = t; if (lines.length >= 7) break; }
+  if (cur && lines.length < 8) lines.push(cur);
+  const lh = 16, bh = lines.length * lh + 8, by = y - bh - 2 < 0 ? y + 2 : y - bh - 2, bw = Math.min(maxW, Math.max(...lines.map((l) => ctx.measureText(l).width))) + 12;
+  ctx.fillStyle = 'rgba(20, 14, 6, 0.88)'; ctx.fillRect(x, by, bw, bh); ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, by + 0.5, bw, bh);
+  ctx.fillStyle = '#ffd9a8'; ctx.textBaseline = 'top'; lines.forEach((l, i) => ctx.fillText(l, x + 6, by + 4 + i * lh)); ctx.textBaseline = 'bottom'; ctx.font = '11px system-ui, sans-serif';
+}
 function drawOverlay() {
   const d = S.drag, m = S.mouse;
   ctx.save();
@@ -466,51 +627,27 @@ function drawOverlay() {
     ctx.strokeStyle = d.kind === 'box' ? (S.boxCls === 'noink' ? getVar('--noink') : getVar('--char')) : (S.maskMode === 'add' ? getVar('--mask') : '#fff');
     ctx.strokeRect(a, b, c - a, e - b);
   }
-  if ((S.tool === 'mask' || S.tool === 'paint') && m && !(d && d.kind === 'mrect')) {   // brush outline
-    ctx.setLineDash([]); ctx.lineWidth = 1;
-    ctx.strokeStyle = S.tool === 'paint' ? (S.paintMode === 'ink' ? 'rgba(0,230,255,0.95)' : S.paintMode === 'bg' ? 'rgba(255,150,50,0.95)' : 'rgba(255,255,255,0.95)') : S.maskMode === 'add' ? 'rgba(255,80,80,0.95)' : 'rgba(255,255,255,0.95)';
-    ctx.beginPath(); ctx.arc(m.sx, m.sy, Math.max(1, S.brush * S.s), 0, 2 * Math.PI); ctx.stroke();
-  }
   ctx.restore();
 }
-// strokes sent but whose mask tiles have not been reloaded yet: drawn client-side so the edit never flickers
+// strokes on their way to the server, or whose new tiles are not here yet: drawn on their layer so an edit never flickers
 const pending = [];
-function drawPending() {
-  const now = performance.now();
-  for (let i = pending.length - 1; i >= 0; i--) if (pending[i].done && now - pending[i].done > 1500) pending.splice(i, 1);
-  ctx.save();
-  for (const p of pending) {
-    ctx.globalAlpha = 0.42;
-    if (p.mode === 'add') { ctx.fillStyle = getVar('--mask'); ctx.strokeStyle = getVar('--mask'); ctx.globalCompositeOperation = 'source-over'; }
-    else if (p.mode === 'ink') { ctx.globalAlpha = 0.9; ctx.fillStyle = getVar('--paint'); ctx.strokeStyle = getVar('--paint'); }
-    else if (p.mode === 'bg') { ctx.globalAlpha = 0.9; ctx.fillStyle = getVar('--paintneg'); ctx.strokeStyle = getVar('--paintneg'); }
-    else { ctx.fillStyle = '#000'; ctx.strokeStyle = '#000'; ctx.globalAlpha = 0.0; }        // erase previews: nothing to draw on top
-    if (p.kind === 'stroke') {
-      ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = 2 * p.r * S.s; ctx.beginPath();
-      p.pts.forEach(([x, y], i) => { const [a, b] = toScreen(x, y); i ? ctx.lineTo(a, b) : ctx.moveTo(a, b); });
-      if (p.pts.length === 1) { const [a, b] = toScreen(...p.pts[0]); ctx.arc(a, b, p.r * S.s, 0, 2 * Math.PI); ctx.fill(); } else ctx.stroke();
-    } else {
-      const [a, b] = toScreen(p.x0, p.y0), [c, e] = toScreen(p.x1, p.y1); ctx.fillRect(a, b, c - a, e - b);
-    }
-  }
-  ctx.restore();
-}
 const varCache = {}; function getVar(n) { return varCache[n] || (varCache[n] = getComputedStyle(document.documentElement).getPropertyValue(n).trim()); }
 
 // ------------------------------------------------------------------------------------------------------------------ minimap
 const MINI = { img: null, ink: null, mask: null, key: '' };
 function loadMini(force) {
-  const w = Math.max(16, Math.round(W * DPR)), h = Math.max(4, Math.round(56 * DPR)), key = `${w}x${h}/${S.ctLo}/${S.ctHi}/${S.inkFl}`;
+  const w = Math.max(16, Math.round(W * DPR)), h = Math.max(4, Math.round(56 * DPR)), key = `${w}x${h}/${S.ctLo}/${S.ctHi}/${S.inkFl}/${S.inkSet || ''}`;
   const mk = (src) => new Promise((res) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = src; });
   if (key !== MINI.key || force === 'all') {
     MINI.key = key;
     mk(`/overview/ct.png?w=${w}&h=${h}&lo=${S.ctLo}&hi=${S.ctHi}&sid=${INFO.sid}`).then((im) => { if (MINI.key === key) { MINI.img = im; redraw(); } });
-    if (INFO.has_ink) mk(`/overview/ink.png?w=${w}&h=${h}&fl=${S.inkFl}&sid=${INFO.sid}`).then((im) => { if (MINI.key === key) { MINI.ink = im; redraw(); } });
+    if (INFO.has_ink) mk(`/overview/ink.png?w=${w}&h=${h}&fl=${S.inkFl}${inkQ()}&sid=${INFO.sid}`).then((im) => { if (MINI.key === key) { MINI.ink = im; redraw(); } });
   }
   mk(`/overview/mask.png?w=${w}&h=${h}&t=${Date.now()}`).then((im) => { if (MINI.key === key) { MINI.mask = im; redraw(); } });
 }
 let miniMaskTimer = 0; function refreshMiniMask() { clearTimeout(miniMaskTimer); miniMaskTimer = setTimeout(() => loadMini(), 600); }
-function drawMini() {
+function drawMini(v) {
+  const key = [v, MINI.img && MINI.img.src, MINI.ink && MINI.ink.src, MINI.mask && MINI.mask.src, S.showInk, S.inkOp, LABV].join('|'); if (key === MINI.drawn) return; MINI.drawn = key;
   const w = mini.clientWidth, h = mini.clientHeight;
   mctx.setTransform(DPR, 0, 0, DPR, 0, 0); mctx.fillStyle = '#0d0e10'; mctx.fillRect(0, 0, w, h);
   mctx.imageSmoothingEnabled = true;
@@ -522,7 +659,7 @@ function drawMini() {
   let lastLabel = -1e9;
   for (const t of INFO.turns) {
     const x = Math.round(t.x0 * kx) + 0.5; mctx.strokeStyle = 'rgba(120,170,255,0.35)'; mctx.beginPath(); mctx.moveTo(x, 0); mctx.lineTo(x, h); mctx.stroke();
-    if (x - lastLabel > 34) { mctx.fillStyle = 'rgba(160,195,255,0.75)'; mctx.fillText(t.turn.replace(/^T0*/, 'T'), x + 2, 1); lastLabel = x; }
+    const nm = t.turn.replace(/^T0*/, 'T').replace(/^strip-0*(?=\d)/, ''); if (x > lastLabel + 6) { mctx.fillStyle = 'rgba(160,195,255,0.75)'; mctx.fillText(nm, x + 3, 2); lastLabel = x + 3 + mctx.measureText(nm).width; }
   }
   for (const b of S.boxes) { mctx.fillStyle = b.cls === 'noink' ? getVar('--noink') : getVar('--char'); mctx.fillRect(Math.floor(b.x0 * kx), h - 5, Math.max(2, (b.x1 - b.x0) * kx), 4); }
   const [vx0, vy0] = toStrip(0, 0), [vx1, vy1] = toStrip(W, H);
@@ -533,10 +670,10 @@ function drawMini() {
 // ------------------------------------------------------------------------------------------------------------------ status
 function fmt(n) { return Math.round(n).toLocaleString('en-US'); }
 function updateStatus() {
-  const m = S.mouse; let s = `${(S.s * 100).toFixed(S.s < 0.1 ? 1 : 0)}%`;
+  const m = S.mouse, z = `${(S.s * 100).toFixed(S.s < 0.1 ? 1 : 0)}%`, zv = $('zoomV'); let s = ''; if (zv._last !== z) zv.textContent = zv._last = z;
   if (m) {
     const [x, y] = [m.x, m.y], i = turnIndexAt(x);
-    s = (i >= 0 ? `<b>${INFO.turns[i].turn}</b> (${INFO.turns[i].ring}${INKED.has(INFO.turns[i].turn) ? '' : ', no ink yet'}) u ${fmt(x - INFO.turns[i].x0)} v ${fmt(y - INFO.turns[i].y0)} · ` : '') + `strip ${fmt(x)}, ${fmt(y)} · ` + s;
+    s = (i >= 0 ? `<b>${INFO.turns[i].turn}</b> (${INFO.turns[i].ring}${INKED.has(INFO.turns[i].turn) ? '' : ', no ink yet'}) u ${fmt(x - INFO.turns[i].x0)} v ${fmt(y - INFO.turns[i].y0)} · ` : '') + `strip ${fmt(x)}, ${fmt(y)}`;
   }
   const el = $('pos'); if (el._last !== s) { el.innerHTML = s; el._last = s; }
 }
@@ -571,6 +708,7 @@ function bumpMask(bbox) {                                    // new versions for
     for (let ty = Math.floor(bbox[1] / span); ty <= Math.floor((bbox[3] - 1) / span); ty++)
       for (let tx = Math.floor(bbox[0] / span); tx <= Math.floor((bbox[2] - 1) / span); tx++) { const k = `${L}/${tx}/${ty}`; maskVer.set(k, (maskVer.get(k) || 0) + 1); }
   }
+  LAY.mask.rev = (LAY.mask.rev || 0) + 1;
   refreshMiniMask();
 }
 function bumpPaint(bbox) {                                   // new versions for every ink-brush tile under bbox (level-0 px), all levels
@@ -580,20 +718,25 @@ function bumpPaint(bbox) {                                   // new versions for
     for (let ty = Math.floor(bbox[1] / span); ty <= Math.floor((bbox[3] - 1) / span); ty++)
       for (let tx = Math.floor(bbox[0] / span); tx <= Math.floor((bbox[2] - 1) / span); tx++) { const k = `${L}/${tx}/${ty}`; paintVer.set(k, (paintVer.get(k) || 0) + 1); }
   }
+  LAY.paint.rev = (LAY.paint.rev || 0) + 1;
 }
 const NEXT_PAINT = { ink: 'bg', bg: 'erase', erase: 'ink' };   // 12-22: ink brush modes, X cycles ink -> negative -> erase
 function sendPaint(op) {
-  const pv = { ...op }; pending.push(pv); redraw();
-  post('/api/op', op).then((j) => { bumpPaint(j.bbox); pv.done = performance.now(); redraw(); },
-                            () => { pending.splice(pending.indexOf(pv), 1); redraw(); });
+  const pv = pendAdd({ ...op }); redraw();
+  post('/api/op', op).then((j) => { bumpPaint(j.bbox); pv.done = true; redraw(); },
+                            () => { pendDel(pv); redraw(); });
 }
 function sendMask(op) {
-  const pv = { ...op }; pending.push(pv); redraw();
-  post('/api/op', op).then((j) => { bumpMask(j.bbox); pv.done = performance.now(); redraw(); },
-                            () => { pending.splice(pending.indexOf(pv), 1); redraw(); });
+  const pv = pendAdd({ ...op }); redraw();
+  post('/api/op', op).then((j) => { bumpMask(j.bbox); pv.done = true; redraw(); },
+                            () => { pendDel(pv); redraw(); });
 }
+// Boxes show up (and go) at once, not when the server has answered: newBoxes = drawn here, goneBoxes = deleted here, both until a list requested after the save is in.
+const newBoxes = new Map(), goneBoxes = new Map(); let boxReq = 0, boxGot = 0, newBoxN = 0;
 async function loadBoxes() {
-  const r = await fetch('/api/boxes'); S.boxes = await r.json(); LABV = strHash(JSON.stringify(S.boxes));
+  const n = ++boxReq, r = await fetch('/api/boxes'), bs = await r.json(); if (n < boxGot) return;      // a newer list is already shown
+  boxGot = n; for (const m of [newBoxes, goneBoxes]) for (const [k, v] of m) if (v.saved && n >= v.saved) m.delete(k);
+  S.boxes = goneBoxes.size ? bs.filter((b) => !goneBoxes.has(b.id)) : bs; LABV = strHash(JSON.stringify(S.boxes));
   if (S.sel && !S.boxes.some((b) => b.id === S.sel)) S.sel = null;
   syncCut(); renderAnn(); l3SyncEdit(); redraw();
 }
@@ -630,8 +773,8 @@ function setCutOff(v) { S.cutOff = v; applyCur(); }
 function setCutBase(base) { S.cutBase = base; S.cutOff = 0; applyCur(); }
 function setSelBox(fields) { const b = selBox(); if (!b) return Promise.resolve(); return post('/api/op', { kind: 'box_set', target: b.id, ...fields }).then(loadBoxes, loadBoxes); }
 // ---- annotations list (bottom right) and the box menu (right-click a box on the strip or in the list)
-const CLS_NAME = { char: 'complete', charp: 'partial', noink: 'no ink' };
-function clsChip(el, cls) { const c = cls === 'noink' ? getVar('--noink') : getVar('--char'); el.style.background = cls === 'charp' ? 'transparent' : c; el.style.border = `1.5px ${cls === 'charp' ? 'dotted' : 'solid'} ${c}`; }
+const CLS_NAME = { char: 'complete', charp: 'partial', noink: 'no ink', note: 'comment' };
+function clsChip(el, cls) { const c = cls === 'noink' ? getVar('--noink') : cls === 'note' ? getVar('--note') : getVar('--char'); el.style.background = cls === 'charp' ? 'transparent' : c; el.style.border = `1.5px ${cls === 'charp' ? 'dotted' : 'solid'} ${c}`; }
 function renderAnn() {
   const el = $('annBody'), bs = [...S.boxes].sort((a, b) => a.x0 - b.x0 || a.y0 - b.y0), n = (c) => S.boxes.filter((b) => b.cls === c).length;
   $('annTitle').innerHTML = `Annotations <b>${S.boxes.length}</b> <span>&middot; ${n('char')} complete &middot; ${n('charp')} partial &middot; ${n('noink')} no ink</span>`;
@@ -641,7 +784,7 @@ function renderAnn() {
   for (const b of bs) {
     const r = document.createElement('div'); r.className = 'ar' + (b.id === S.sel ? ' sel' : ''); r.dataset.id = b.id;
     const c = document.createElement('span'); c.className = 'c'; clsChip(c, b.cls);
-    const t = document.createElement('span'); t.textContent = `${b.turn || '?'} · ${b.name ? b.name + ' · ' : ''}${CLS_NAME[b.cls] || b.cls}`;
+    const t = document.createElement('span'); t.textContent = b.cls === 'note' ? `${b.turn || '?'} · comment: ${(b.text || '(empty)').slice(0, 60)}` : `${b.turn || '?'} · ${b.name ? b.name + ' · ' : ''}${CLS_NAME[b.cls] || b.cls}`;
     const m = document.createElement('span'); m.className = 'm'; m.textContent = `#${b.id} · ${b.x1 - b.x0}×${b.y1 - b.y0} px${b.cls === 'noink' ? '' : b.src === 'labels' ? ' · imported labels' : ' · cut ' + (b.cut ?? 'auto')}${b.paint ? ` · ${b.paint.length} brush` : ''}`;
     r.append(c, t, m); frag.appendChild(r);
   }
@@ -663,6 +806,11 @@ function showCtx(id, x, y) {
   const h = document.createElement('div'); h.className = 'h'; h.innerHTML = `<b>#${b.id}</b>${b.name ? ` <b>${esc(b.name)}</b>` : ''} ${CLS_NAME[b.cls] || b.cls} &middot; ${b.turn || '?'} &middot; ${b.x1 - b.x0}&times;${b.y1 - b.y0} px`; m.appendChild(h);
   const item = (label, key, fn, cls) => { const i = document.createElement('div'); i.className = 'i' + (cls ? ' ' + cls : ''); i.innerHTML = `<span>${label}</span><span class="k">${key}</span>`; i.onclick = () => { hideCtx(); fn(); }; m.appendChild(i); };
   const sep = () => { const d = document.createElement('div'); d.className = 'sep'; m.appendChild(d); };
+  if (b.cls === 'note') {
+    item('Edit comment…', 'F2', () => commentBox(b.id, x, y)); item('Zoom to box', '', () => goToBox(b)); sep(); item('Delete', 'Del', () => deleteSelected(), 'danger');
+    m.style.display = 'block'; const r0 = m.getBoundingClientRect();
+    m.style.left = `${Math.max(4, Math.min(x, innerWidth - r0.width - 4))}px`; m.style.top = `${Math.max(4, Math.min(y, innerHeight - r0.height - 4))}px`; return;
+  }
   item(b.name ? `Rename (${b.name})…` : 'Name the letter…', 'F2', () => nameBox(b.id, x, y));
   item('Open in 3D label editor', 'V', () => l3Open(false));
   item('Zoom to box', '', () => goToBox(b));
@@ -700,31 +848,59 @@ $('annBody').addEventListener('click', (e) => { const r = e.target.closest('.ar'
 $('annBody').addEventListener('contextmenu', (e) => { e.preventDefault(); const r = e.target.closest('.ar'); if (r && r.dataset.id) showCtx(+r.dataset.id, e.clientX, e.clientY); });
 $('annHead').addEventListener('click', () => { $('ann').classList.toggle('min'); document.body.classList.toggle('annmin', $('ann').classList.contains('min')); if (XS.on) setTimeout(xsResize, 0); $('annTog').innerHTML = $('ann').classList.contains('min') ? '&#x25B8;' : '&#x25BE;'; savePrefsSoon(); });
 function addBox(x0, y0, x1, y1) {                        // a new box takes the current cut offset (0 = automatic) and becomes the box being annotated
-  const op = { kind: 'box', cls: S.boxCls, x0, y0, x1, y1 }; if (S.boxCls !== 'noink' && INFO.has_ink) Object.assign(op, cutFields() || {});
-  post('/api/op', op).then((j) => { if (j && j.id) S.curBox = j.id; loadBoxes(); }, () => {});
+  const op = { kind: 'box', cls: S.boxCls, x0, y0, x1, y1 }; if (S.boxCls !== 'noink' && S.boxCls !== 'note' && INFO.has_ink) Object.assign(op, cutFields() || {});
+  const key = `new${++newBoxN}`, nb = { id: key, cls: op.cls, x0, y0, x1, y1 }; newBoxes.set(key, nb); redraw();
+  post('/api/op', op).then(async (j) => {
+    if (!j || !j.id) { newBoxes.delete(key); redraw(); return; }
+    nb.saved = boxReq + 1;
+    if (op.cls === 'note') { await loadBoxes(); selectBox(j.id); const [bx, by] = toScreen(x1, y0), r = cv.getBoundingClientRect(); commentBox(j.id, r.left + bx + 8, r.top + by); return; }
+    S.curBox = j.id; loadBoxes();
+  }, () => { newBoxes.delete(key); redraw(); });
 }
-function deleteSelected() { if (!S.sel) return; const id = S.sel; S.sel = null; syncCut(); if (L3.open && L3.box && L3.box.id === id) l3Close(); post('/api/op', { kind: 'box_del', target: id }).then(loadBoxes, loadBoxes); }
+// ---- comment boxes (cls 'note'): draw with the Box tool in comment mode (key 4), type the comment; F2 / right-click edits it.
+// Stored as the box's text (box_set, undoable); no label; listed by /api/comments(.json) and File > Export comments.
+function commentBox(id, x, y) {
+  const b = S.boxes.find((q) => q.id === id); if (!b) return;
+  selectBox(id); const m = $('ctx'); m.textContent = '';
+  const h = document.createElement('div'); h.className = 'h'; h.innerHTML = `<b>#${b.id}</b> comment &middot; ${b.turn || '?'} &middot; ${b.x1 - b.x0}&times;${b.y1 - b.y0} px`; m.appendChild(h);
+  const w = document.createElement('div'); w.className = 'cm';
+  const ta = document.createElement('textarea'); ta.value = b.text || ''; ta.placeholder = 'What is wrong here? (Ctrl+Enter saves, Esc cancels)'; ta.maxLength = 4000;
+  const r2 = document.createElement('div'); r2.className = 'row2'; r2.style.display = 'flex'; r2.style.gap = '6px'; r2.style.justifyContent = 'flex-end';
+  const del = document.createElement('button'); del.className = 'sb'; del.textContent = 'Delete box'; del.onclick = () => { hideCtx(); deleteSelected(); };
+  const ok = document.createElement('button'); ok.className = 'pri'; ok.textContent = 'Save';
+  const save = () => { hideCtx(); const v = ta.value.trim(); if ((b.text || '') === v) return; post('/api/op', { kind: 'box_set', target: b.id, text: v || null }).then(loadBoxes, loadBoxes); };
+  ok.onclick = save; r2.append(del, ok); w.append(ta, r2); m.appendChild(w);
+  ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); } else if (e.key === 'Escape') { e.preventDefault(); hideCtx(); } e.stopPropagation(); });
+  m.style.display = 'block'; const r = m.getBoundingClientRect();
+  m.style.left = `${Math.max(4, Math.min(x, innerWidth - r.width - 4))}px`; m.style.top = `${Math.max(4, Math.min(y, innerHeight - r.height - 4))}px`;
+  setTimeout(() => ta.focus(), 0);
+}
+function deleteSelected() { if (!S.sel) return; const id = S.sel; S.sel = null; syncCut(); if (L3.open && L3.box && L3.box.id === id) l3Close();
+  const g = {}; goneBoxes.set(id, g); S.boxes = S.boxes.filter((b) => b.id !== id); renderAnn(); redraw();
+  post('/api/op', { kind: 'box_del', target: id }).then(() => { g.saved = boxReq + 1; loadBoxes(); }, () => { goneBoxes.delete(id); loadBoxes(); }); }
 function undo() {
   post('/api/undo').then((j) => {
     if (!j.undone) { toast('Nothing to undo'); return; }
+    for (const p of [...pending]) if (p.done) pendDel(p);              // edits run in order: whatever is done is in the tiles
     if (j.kind === 'stroke' || j.kind === 'rect') bumpMask(j.bbox); else if (j.kind === 'paint') bumpPaint(j.bbox); else loadBoxes();
     redraw();
   }, () => {});
 }
 
 // ------------------------------------------------------------------------------------------------------------------ input
-function setTool(t) {
-  S.tool = t; document.querySelectorAll('#tools button').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
-  cv.className = `tool-${t}`; updateModeBtn(); redraw();
+function setTool(t, mode) {
+  S.tool = t; if (t === 'paint' && mode) S.paintMode = mode;
+  cv.style.cursor = ''; cv.className = `tool-${t}`; updateModeBtn(); redraw();
 }
 function setBrush(r) { S.brush = Math.min(1024, Math.max(1, r)); updateModeBtn(); redraw(); savePrefsSoon(); }
-function updateModeBtn() {
-  const b = $('modeBtn'), g = $('modeGrp');
-  if (S.tool === 'mask') { g.style.display = ''; b.textContent = S.maskMode === 'add' ? `paint · r ${Math.round(S.brush)}` : `erase · r ${Math.round(S.brush)}`; b.classList.toggle('on', S.maskMode === 'remove'); }
-  else if (S.tool === 'paint') { g.style.display = ''; b.textContent = (S.paintMode === 'ink' ? 'ink' : S.paintMode === 'bg' ? 'negative' : 'erase') + ` · r ${Math.round(S.brush * 10) / 10}`; b.classList.toggle('on', S.paintMode === 'erase'); b.style.color = S.paintMode === 'ink' ? getVar('--paint') : S.paintMode === 'bg' ? getVar('--paintneg') : ''; return; }
-  else if (S.tool === 'box') { g.style.display = ''; b.textContent = S.boxCls === 'char' ? 'character' : S.boxCls === 'charp' ? 'char (partial)' : 'no ink'; b.classList.remove('on'); b.style.color = S.boxCls === 'char' ? getVar('--char') : getVar('--noink'); return; }
-  else g.style.display = 'none';
-  b.style.color = '';
+function updateModeBtn() {                               // tools on the left + the options of the current one above the picture
+  const t = S.tool, br = t === 'paint' || t === 'mask';
+  document.querySelectorAll('#rail [data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === t && (!b.dataset.mode || b.dataset.mode === S.paintMode)));
+  $('opts').style.display = br || t === 'box' ? '' : 'none';
+  $('optSize').style.display = br ? '' : 'none'; $('optMask').style.display = t === 'mask' ? '' : 'none'; $('optBox').style.display = t === 'box' ? '' : 'none';
+  document.querySelectorAll('#optMask [data-mm]').forEach((b) => b.classList.toggle('on', b.dataset.mm === S.maskMode));
+  document.querySelectorAll('#optBox [data-bc]').forEach((b) => b.classList.toggle('on', b.dataset.bc === S.boxCls));
+  $('brushR').value = Math.log(S.brush) / Math.log(1024) * 100; $('brushV').textContent = `${S.brush < 10 ? Math.round(S.brush * 10) / 10 : Math.round(S.brush)} px`;
 }
 function setToggle(id, on) { $(id).classList.toggle('on', on); }
 // ---- strip switch (data/viewers.json: [{scroll, label, desc, url}]; old entries {name, url} go under "Other")
@@ -769,7 +945,10 @@ function zoomAt(sx, sy, factor) {
   const [x, y] = toStrip(sx, sy); S.s *= factor; clampView();
   const [x2, y2] = toStrip(sx, sy); S.cx += x - x2; S.cy += y - y2; clampView(); redraw(); savePrefsSoon();
 }
-function panBy(dxs, dys) { S.cx -= dxs / S.s; S.cy -= dys / S.s; clampView(); redraw(); savePrefsSoon(); }
+let panRx = 0, panRy = 0;                               // moves go in whole screen pixels, the rest is carried over
+function panBy(dxs, dys) {
+  panRx += dxs * DPR; panRy += dys * DPR; const ix = Math.round(panRx), iy = Math.round(panRy); panRx -= ix; panRy -= iy;
+  S.cx -= ix / DPR / S.s; S.cy -= iy / DPR / S.s; clampView(); redraw(); savePrefsSoon(); }
 function goToX(x) { S.cx = x; clampView(); redraw(); savePrefsSoon(); }
 function jumpTurn(dir) {
   const i = turnIndexAt(S.cx), t = INFO.turns;
@@ -814,9 +993,9 @@ cv.addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return;
   if (S.tool === 'mask') {
     if (e.shiftKey) S.drag = { kind: 'mrect', x0: p.x, y0: p.y, x1: p.x, y1: p.y, id: e.pointerId };
-    else { S.drag = { kind: 'stroke', pts: [[p.x, p.y]], id: e.pointerId, r: S.brush, mode: S.maskMode }; pending.push(S.drag.preview = { kind: 'stroke', mode: S.maskMode, r: S.brush, pts: S.drag.pts }); }
+    else { S.drag = { kind: 'stroke', pts: [[p.x, p.y]], id: e.pointerId, r: S.brush, mode: S.maskMode }; pendAdd(S.drag.preview = { kind: 'stroke', mode: S.maskMode, r: S.brush, pts: S.drag.pts, n: 0 }); }
   } else if (S.tool === 'paint') {
-    S.drag = { kind: 'pstroke', pts: [[p.x, p.y]], id: e.pointerId, r: S.brush, mode: S.paintMode }; pending.push(S.drag.preview = { kind: 'stroke', mode: S.paintMode, r: S.brush, pts: S.drag.pts });
+    S.drag = { kind: 'pstroke', pts: [[p.x, p.y]], id: e.pointerId, r: S.brush, mode: S.paintMode }; pendAdd(S.drag.preview = { kind: 'stroke', mode: S.paintMode, r: S.brush, pts: S.drag.pts, n: 0 });
   } else if (S.tool === 'box') {
     const sb = selBox(), eh = sb && edgeHit(sb, p.sx, p.sy);
     if (eh) S.drag = { kind: 'resize', box: sb, e: eh, o: { x0: sb.x0, y0: sb.y0, x1: sb.x1, y1: sb.y1 }, id: e.pointerId };
@@ -828,23 +1007,23 @@ cv.addEventListener('pointermove', (e) => {
   const p = evPos(e); S.mouse = p; const d = S.drag;
   if (d && d.id === e.pointerId) {
     if (d.kind === 'pan') { panBy(p.sx - d.lx, p.sy - d.ly); d.lx = p.sx; d.ly = p.sy; }
-    else if (d.kind === 'stroke' || d.kind === 'pstroke') { const q = d.pts[d.pts.length - 1]; if (Math.hypot(p.x - q[0], p.y - q[1]) * S.s >= 2) d.pts.push([p.x, p.y]); }
+    else if (d.kind === 'stroke' || d.kind === 'pstroke') { for (const c of (e.getCoalescedEvents && e.getCoalescedEvents().length ? e.getCoalescedEvents() : [e])) { const w = evPos(c), q = d.pts[d.pts.length - 1]; if (Math.hypot(w.x - q[0], w.y - q[1]) * S.s >= 2) d.pts.push([w.x, w.y]); } }     // every position the mouse reported, not one per frame
     else if (d.kind === 'resize') {
       const b = d.box, x = Math.round(p.x), y = Math.round(p.y);
       if (d.e.l) b.x0 = Math.min(x, b.x1 - 2); if (d.e.r) b.x1 = Math.max(x, b.x0 + 2); if (d.e.t) b.y0 = Math.min(y, b.y1 - 2); if (d.e.b) b.y1 = Math.max(y, b.y0 + 2);
     }
     else { d.x1 = p.x; d.y1 = p.y; }
   } else if (S.tool === 'box' && !S.space) { const sb = selBox(); cv.style.cursor = (sb && edgeCursor(edgeHit(sb, p.sx, p.sy))) || ''; }
-  redraw();
+  if ((S.tool === 'mask' || S.tool === 'paint') && (!d || d.pts)) redrawLite(); else if (d) redraw(); else redrawLite();
 });
 function endDrag(e, cancel) {
   const d = S.drag; if (!d || (e && d.id !== e.pointerId)) return;
   S.drag = null; cv.classList.remove('pan-active');
   if (d.kind === 'pstroke') {
-    pending.splice(pending.indexOf(d.preview), 1);
+    pendDel(d.preview);
     if (!cancel) sendPaint({ kind: 'paint', mode: d.mode, r: d.r, pts: d.pts.map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10]) });
   } else if (d.kind === 'stroke') {
-    pending.splice(pending.indexOf(d.preview), 1);
+    pendDel(d.preview);
     if (!cancel) sendMask({ kind: 'stroke', mode: d.mode, r: d.r, pts: d.pts.map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10]) });
   } else if (d.kind === 'mrect') {
     if (!cancel && Math.abs(d.x1 - d.x0) * S.s > 3 && Math.abs(d.y1 - d.y0) * S.s > 3)
@@ -878,8 +1057,9 @@ mini.addEventListener('wheel', (e) => { e.preventDefault(); const k = e.deltaMod
 
 window.addEventListener('keydown', (e) => {
   if ($('modal').classList.contains('show')) { if (e.key === 'Escape') { closeModal(); e.preventDefault(); } return; }
+  if (e.key === 'Escape' && $('help').classList.contains('show')) { $('help').classList.remove('show'); e.preventDefault(); return; }
   if (menuOpen && e.key === 'Escape') { showMenu(null); e.preventDefault(); return; }
-  if (!INFO || e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  if (!INFO || e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') return;
   const k = e.key;
   if ((e.ctrlKey || e.metaKey) && (k === 'o' || k === 'O')) { e.preventDefault(); if (e.shiftKey) openFolder(); else openImport(); return; }
   if (L3.open) {                                         // the label editor takes no strip keys: Esc closes, 1 / 3 / 2 class, brush keys
@@ -906,7 +1086,9 @@ window.addEventListener('keydown', (e) => {
   switch (k) {
     case 'h': case 'H': setTool('pan'); break;
     case 'm': case 'M': setTool('mask'); break;
-    case 'k': case 'K': setTool('paint'); break;
+    case 'k': case 'K': setTool('paint', 'ink'); break;
+    case 'g': case 'G': setTool('paint', 'bg'); break;
+    case 'e': case 'E': setTool('paint', 'erase'); break;
     case 'b': case 'B': setTool('box'); break;
     case 'x': case 'X': if (S.tool === 'paint') S.paintMode = NEXT_PAINT[S.paintMode] || 'ink'; else S.maskMode = S.maskMode === 'add' ? 'remove' : 'add'; updateModeBtn(); redraw(); break;
     case '1': case '2': case '3': {                    // with a box selected: change its class; else the class of the next box
@@ -914,16 +1096,18 @@ window.addEventListener('keydown', (e) => {
       if (selBox()) { if (selBox().cls !== c) setSelBox({ cls: c }); } else { S.boxCls = c; updateModeBtn(); }
       break;
     }
+    case '4': if (S.tool !== 'box') setTool('box'); S.boxCls = 'note'; updateModeBtn(); toast('Comment box: drag a box, then type the comment', true); break;
     case 'p': case 'P': S.showLab = !S.showLab; setToggle('labBtn', S.showLab); break;
     case 'u': case 'U': $('paintShowBtn').click(); break;
     case 'o': case 'O': if (INFO.has_ref) $('refBtn').click(); break;
     case 'l': case 'L': openLetters(); break;
-    case 'F2': { const b = selBox(); if (b) { const [bx, by] = toScreen(b.x1, b.y0), r = cv.getBoundingClientRect(); nameBox(b.id, r.left + bx + 8, r.top + by); } else toast('Select a box first (Box tool, click it)'); break; }
+    case 'F2': { const b = selBox(); if (b) { const [bx, by] = toScreen(b.x1, b.y0), r = cv.getBoundingClientRect(); (b.cls === 'note' ? commentBox : nameBox)(b.id, r.left + bx + 8, r.top + by); } else toast('Select a box first (Box tool, click it)'); break; }
     case 'v': case 'V': l3Open(false); break;
     case 'n': case 'N': $('annHead').click(); break;
     case '[': setBrush(S.brush / 1.25); break;
     case ']': setBrush(S.brush * 1.25); break;
     case 'c': case 'C': S.showCT = !S.showCT; setToggle('ctBtn', S.showCT); break;
+    case 'j': case 'J': { const el = $('inkSet'); if ((INFO.ink_sets || []).length > 1) { el.selectedIndex = (el.selectedIndex + 1) % el.options.length; el.dispatchEvent(new Event('change')); } break; }
     case 'i': case 'I': if (INFO.has_ink) { S.showInk = !S.showInk; setToggle('inkBtn', S.showInk); } break;
     case 'a': case 'A': case 'ArrowLeft': goToX(S.cx - step); break;
     case 'd': case 'D': case 'ArrowRight': goToX(S.cx + step); break;
@@ -937,7 +1121,7 @@ window.addEventListener('keydown', (e) => {
     case '+': case '=': zoomAt(W / 2, H / 2, 1.5); break;
     case '-': case '_': zoomAt(W / 2, H / 2, 1 / 1.5); break;
     case 'Delete': case 'Backspace': deleteSelected(); break;
-    case 'Escape': hideCtx(); if (S.drag) endDrag(null, true); selectBox(null); $('help').classList.remove('show'); break;
+    case 'Escape': hideCtx(); toggleAdj(false); if (S.drag) endDrag(null, true); selectBox(null); $('help').classList.remove('show'); break;
     case '?': $('help').classList.toggle('show'); break;
     default: return;
   }
@@ -946,11 +1130,19 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keyup', (e) => { if (e.key === ' ') { S.space = false; cv.style.cursor = ''; } if (e.key === 'Control') S.ctrl = false; });
 window.addEventListener('blur', () => { S.space = false; S.ctrl = false; if (S.drag) endDrag(null, true); });
 
-document.querySelectorAll('#tools button').forEach((b) => b.addEventListener('click', () => { setTool(b.dataset.tool); savePrefsSoon(); b.blur(); }));
-$('modeBtn').addEventListener('click', (e) => {
-  if (S.tool === 'mask') S.maskMode = S.maskMode === 'add' ? 'remove' : 'add'; else if (S.tool === 'paint') S.paintMode = NEXT_PAINT[S.paintMode] || 'ink'; else if (S.tool === 'box') S.boxCls = S.boxCls === 'char' ? 'charp' : S.boxCls === 'charp' ? 'noink' : 'char';
-  updateModeBtn(); savePrefsSoon(); e.currentTarget.blur(); redraw();
-});
+document.querySelectorAll('#rail [data-tool]').forEach((b) => b.addEventListener('click', () => { setTool(b.dataset.tool, b.dataset.mode); savePrefsSoon(); b.blur(); }));
+document.querySelectorAll('#optMask [data-mm]').forEach((b) => b.addEventListener('click', () => { S.maskMode = b.dataset.mm; updateModeBtn(); redraw(); b.blur(); }));
+document.querySelectorAll('#optBox [data-bc]').forEach((b) => b.addEventListener('click', () => { S.boxCls = b.dataset.bc; updateModeBtn(); savePrefsSoon(); redraw(); b.blur(); }));
+$('brushR').addEventListener('input', (e) => setBrush(1024 ** (e.target.value / 100))); $('brushR').addEventListener('change', (e) => e.target.blur());
+$('undoBtn').addEventListener('click', (e) => { undo(); e.currentTarget.blur(); });
+$('helpBtn').addEventListener('click', (e) => { $('help').classList.add('show'); e.currentTarget.blur(); });
+$('help').addEventListener('click', (e) => { if (e.target === $('help') || e.target === $('helpX')) $('help').classList.remove('show'); });
+$('sideBtn').addEventListener('click', (e) => { setXsOn(!S.sideOn); e.currentTarget.blur(); });
+$('zIn').addEventListener('click', (e) => { zoomAt(W / 2, H / 2, 1.5); e.currentTarget.blur(); }); $('zOut').addEventListener('click', (e) => { zoomAt(W / 2, H / 2, 1 / 1.5); e.currentTarget.blur(); }); $('zFit').addEventListener('click', (e) => { fitHeight(); e.currentTarget.blur(); });
+function toggleAdj(on) { $('adj').classList.toggle('show', on); setToggle('adjBtn', $('adj').classList.contains('show')); showVals(); }
+function showVals() { $('inkOpV').textContent = `${$('inkOp').value}%`; $('ctLoV').textContent = $('ctLo').value; $('ctHiV').textContent = $('ctHi').value; $('cutO').textContent = fmtOff(+$('cut').value); }
+$('adjBtn').addEventListener('click', (e) => { toggleAdj(); e.currentTarget.blur(); }); $('adj').addEventListener('input', showVals); $('adj').addEventListener('change', () => setTimeout(showVals, 0)); $('adj').addEventListener('click', () => setTimeout(showVals, 0));
+document.addEventListener('pointerdown', (e) => { if ($('adj').classList.contains('show') && !$('adj').contains(e.target) && !$('adjBtn').contains(e.target) && !cv.contains(e.target)) toggleAdj(false); }, true);
 $('ctBtn').addEventListener('click', (e) => { S.showCT = !S.showCT; setToggle('ctBtn', S.showCT); e.currentTarget.blur(); savePrefsSoon(); redraw(); });
 $('inkBtn').addEventListener('click', (e) => { S.showInk = !S.showInk; setToggle('inkBtn', S.showInk); e.currentTarget.blur(); savePrefsSoon(); redraw(); });
 $('inkOp').addEventListener('input', (e) => { S.inkOp = e.target.value / 100; savePrefsSoon(); redraw(); });
@@ -1181,7 +1373,7 @@ $('pullCtBtn').addEventListener('click', (e) => { prefetchCT(); e.currentTarget.
 $('refBtn').addEventListener('click', (e) => { S.showRef = !S.showRef; setToggle('refBtn', S.showRef); e.currentTarget.blur(); savePrefsSoon(); redraw(); });
 $('labBtn').addEventListener('click', (e) => { S.showLab = !S.showLab; setToggle('labBtn', S.showLab); e.currentTarget.blur(); savePrefsSoon(); redraw(); });
 $('paintShowBtn').addEventListener('click', (e) => { S.showPaint = S.showPaint === false; setToggle('paintShowBtn', S.showPaint); e.currentTarget.blur(); savePrefsSoon(); redraw(); });   // 12-22
-$('cut').addEventListener('input', (e) => { $('cutV').textContent = fmtOff(+e.target.value); });
+$('cut').addEventListener('input', (e) => { $('cutO').textContent = fmtOff(+e.target.value); });
 $('cut').addEventListener('change', (e) => { setCutOff(+e.target.value); e.target.blur(); });
 $('cutAuto').addEventListener('click', (e) => { if (S.cutOff !== 0 || S.cutBase !== 'auto') setCutBase('auto'); e.currentTarget.blur(); });
 $('cutInk').addEventListener('click', (e) => { if (S.cutOff !== 0 || S.cutBase !== 'ink') setCutBase('ink'); e.currentTarget.blur(); });
@@ -1223,7 +1415,8 @@ splitDrag($('hsplit'), (e) => { const r = $('side').getBoundingClientRect(); S.x
 
 function resize() {
   DPR = window.devicePixelRatio || 1; W = cv.clientWidth; H = cv.clientHeight;
-  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+  for (const c of [cv, LAY.base.c, LAY.paint.c, LAY.mask.c]) { c.width = Math.round(W * DPR); c.height = Math.round(H * DPR); }
+  for (const k in LAY) { LAY[k].key = ''; LAY[k].blank = false; } MINI.drawn = '';
   mini.width = Math.round(mini.clientWidth * DPR); mini.height = Math.round(mini.clientHeight * DPR);
   if (INFO) { clampView(); loadMini(); redraw(); }
   if (XS.on) xsResize();
@@ -1240,7 +1433,7 @@ const xsToVol = (u, v) => [XS.cx + (u - XW / 2) * XS.s, XS.cy + (v - XH / 2) * X
 function xsResize() { XW = xsc.clientWidth; XH = xsc.clientHeight; xsc.width = Math.max(1, Math.round(XW * DPR)); xsc.height = Math.max(1, Math.round(XH * DPR)); xsLoad(); }
 function setXsOn(on) {                                   // Z: the right column (z cross-section on top where available, annotations below)
   S.sideOn = !!on; XS.on = S.sideOn && XS.avail;
-  document.body.classList.toggle('side-on', S.sideOn); document.body.classList.toggle('noxs', !XS.avail);
+  document.body.classList.toggle('side-on', S.sideOn); setToggle('sideBtn', S.sideOn); document.body.classList.toggle('noxs', !XS.avail);
   resize(); if (XS.on) xsResize(); savePrefsSoon();
 }
 function xsLoad() {                                     // debounced: CT view of the current window + the rings of the current z
@@ -1410,6 +1603,7 @@ const MENUS = {
     '-',
     { t: 'Export labels as .trill (3D + 2D)', f: exportLabels, dis: !L3.enabled || !!INFO.home },
     { t: 'Export labels as .twill (2D)', f: exportTwill, dis: !!INFO.home },
+    { t: 'Export comments (.json)', f: () => { const a_ = document.createElement('a'); a_.href = '/api/comments.json'; document.body.appendChild(a_); a_.click(); a_.remove(); }, dis: !!INFO.home },
     { t: 'Export labels as TIFs (villa training folders)', f: exportTifs, dis: !!INFO.home },
     '-',
     { t: 'Dataset files and folders…', f: openInfo, dis: !!INFO.home },
@@ -1714,7 +1908,7 @@ async function homeInit() {
     const vr = await fetch('/viewers.json'), VL = vr.ok ? await vr.json() : [];
     if (Array.isArray(VL) && VL.length) buildSwitch(VL);
   } catch (e) {}
-  if (!INFO.has_ink) { $('inkBtn').style.display = 'none'; $('inkOpL').style.display = 'none'; $('inkFlL').style.display = 'none'; }   // CT-only strip: no ink controls
+  if (!INFO.has_ink) { $('inkBtn').style.display = 'none'; $('adjInk').style.display = 'none'; }   // CT-only strip: no ink controls
   let pr = null; try { pr = JSON.parse(localStorage.getItem(PREF_KEY) || 'null'); } catch (e) {}
   if (pr && pr.strip !== INFO.strip) pr = { ...pr, cx: undefined, cy: undefined, s: undefined, ctLo: undefined, ctHi: undefined };
   else if (pr && String(pr.ctDef) !== String([INFO.ct_lo, INFO.ct_hi])) pr = { ...pr, ctLo: undefined, ctHi: undefined };   // server default window changed: use it
@@ -1722,6 +1916,11 @@ async function homeInit() {
   S.ctLo = num(pr && pr.ctLo, INFO.ct_lo); S.ctHi = num(pr && pr.ctHi, INFO.ct_hi);
   S.inkOp = num(pr && pr.inkOp, 0.7); S.brush = num(pr && pr.brush, 24);
   S.inkFl = pr && pr.strip === INFO.strip && pr.inkFlDef === INFO.ink_floor ? num(pr.inkFl, INFO.ink_floor) : INFO.ink_floor;   // display cutoff, per strip
+  if (INFO.has_ink && (INFO.ink_sets || []).length > 1) {                   // several ink maps: a menu beside the Ink button
+    const el = $('inkSet'); el.innerHTML = ''; INFO.ink_sets.forEach((e) => { const o = document.createElement('option'); o.value = e.id; o.textContent = e.label; o.title = e.note || ''; el.appendChild(o); });
+    S.inkSet = INFO.ink_sets[0].id; el.value = S.inkSet; el.style.display = '';
+    el.addEventListener('change', () => { S.inkSet = el.value; const e = INFO.ink_sets.find((x) => x.id === S.inkSet); S.inkFl = e.floor; $('inkFl').value = S.inkFl; $('inkFlV').textContent = S.inkFl; el.blur(); loadMini(); redraw(); });
+  }
   $('inkFl').value = S.inkFl; $('inkFlV').textContent = S.inkFl;
   S.showCT = pr ? pr.showCT !== false : true; S.showInk = pr ? pr.showInk !== false : true;
   S.boxCls = pr && (pr.boxCls === 'noink' || pr.boxCls === 'charp') ? pr.boxCls : 'char';

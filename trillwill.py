@@ -41,6 +41,7 @@ def turn_labels(strip, boxes, label2d, cut):
     """Per turn: full-size label (0 none, 1 bg, 2 ink) in turn-image px, plus the box records. label2d / cut: labels3d / server functions."""
     T = {t['turn']: t for t in strip.turns}; out, recs, strokes = {}, [], {}
     for b in boxes:
+        if b['cls'] == 'note': continue                                    # comment boxes carry no label
         t = T.get(b.get('turn')) or next((u for u in strip.turns if u['x0'] <= b['x0'] < u['x0'] + u['w']), None)
         if t is None: continue
         c = cut(b) if b['cls'] != 'noink' and b.get('src', 'cut') == 'cut' else None

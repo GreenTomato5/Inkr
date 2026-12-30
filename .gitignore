@@ -9,6 +9,7 @@
 !server.py
 !dataset.py
 !labels3d.py
+!onesheet.py
 !trillwill.py
 !xsec.py
 !export.py

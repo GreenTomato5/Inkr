@@ -68,6 +68,7 @@ def label2d(strip, box, cut=None, ink=None, ct=None, edge_ignore=0):
     x0, y0, x1, y1 = (int(box[k]) for k in ('x0', 'y0', 'x1', 'y1'))
     if ct is None: ct = np.asarray(strip.arr['ct'][0][y0:y1, x0:x1])
     pap = ct > 0; lab = np.zeros(pap.shape, np.uint8)
+    if box['cls'] == 'note': return lab                       # comment box: no label
     if box.get('src') == 'labels' and getattr(strip, 'limp', None) is not None:
         L = np.asarray(strip.limp[y0:y1, x0:x1])
         if box['cls'] == 'noink': lab[pap & (L > 0)] = 1      # the imported labelled area, all background
@@ -621,13 +622,14 @@ def replay_boxes(ops):
     out = {}
     for i, op in ops:
         k = op['kind']
-        if k == 'box': out[i] = dict(id=i, cls=op['cls'], x0=op['x0'], y0=op['y0'], x1=op['x1'], y1=op['y1'], cut=op.get('cut'), src=op.get('src', 'cut'), name=op.get('name'))
+        if k == 'box': out[i] = dict(id=i, cls=op['cls'], x0=op['x0'], y0=op['y0'], x1=op['x1'], y1=op['y1'], cut=op.get('cut'), src=op.get('src', 'cut'), name=op.get('name'), text=op.get('text'))
         elif k == 'box_set' and op['target'] in out:
             b = out[op['target']]
             for f in ('cls', 'x0', 'y0', 'x1', 'y1', 'src'):
                 if f in op: b[f] = op[f]
             if 'cut' in op: b['cut'] = op['cut']
             if 'name' in op: b['name'] = op['name']
+            if 'text' in op: b['text'] = op['text']
         elif k == 'box_del': out.pop(op['target'], None)
     return list(out.values())
 

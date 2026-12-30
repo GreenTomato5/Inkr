@@ -31,7 +31,7 @@ screen's URL (shown as File > Home); ANNOT_PARENT_PID = the app's pid (the serve
 The mask grid is the strip at 1/4 (MF = 4 px per cell = one node of the flattened turn meshes). Undo re-rasterises exactly the undone
 op's bounding box from all remaining ops, so the mask always equals a fresh replay of the log.
 """
-import argparse, hashlib, io, json, math, os, re, sys, threading, time
+import argparse, hashlib, io, json, math, os, re, struct, sys, threading, time, zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 import numpy as np
@@ -44,6 +44,22 @@ T = 512                 # tile size (px of the tile's own level)
 MF = 4                  # mask cell = MF x MF level-0 px
 MAX_BODY = 8 << 20
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _png_raw(a, ctype, extra=b''):
+    """8-bit one-channel image as a PNG stored without compression: made in well under a millisecond, and size does not matter on localhost."""
+    h, w = a.shape; rows = np.zeros((h, w + 1), np.uint8); rows[:, 1:] = a                # leading 0 = filter 'none'
+    ch = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(d, zlib.crc32(t)))
+    return b'\x89PNG\r\n\x1a\n' + ch(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, ctype, 0, 0, 0)) + extra + ch(b'IDAT', zlib.compress(rows.tobytes(), 0)) + ch(b'IEND', b'')
+
+
+def png_grey(a): return _png_raw(a, 0)
+
+
+def png_pal(a, pal):
+    """Index image + 256 x 4 RGBA table (same pixels as an RGBA PNG, a quarter of the data)."""
+    ch = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(d, zlib.crc32(t)))
+    pal = np.asarray(pal, np.uint8); return _png_raw(a, 3, ch(b'PLTE', pal[:, :3].tobytes()) + ch(b'tRNS', pal[:, 3].tobytes()))
 
 
 def png(arr, mode):
@@ -76,6 +92,16 @@ class Strip:
         if not self.inked: self.arr.pop('ink', None)
         self.has_ink = 'ink' in self.arr
         if not self.has_ink: self.inked = []
+        self.ink_sets = []                                       # 12-29: more ink maps of the same strip (layout.json "ink_sets": [{id, label, store?, note?}]); no store = strip_ink.zarr
+        if self.has_ink:
+            for e in self.layout.get('ink_sets') or []:
+                k = 'ink'
+                if e.get('store'):
+                    k = 'ink:' + str(e['id']); g = zarr.open_group(os.path.join(d, os.path.basename(e['store'])), mode='r')
+                    self.arr[k] = [g[str(l)] for l in sorted(int(x) for x in g.array_keys() if x.isdigit())]
+                    assert self.arr[k][0].shape == self.arr['ct'][0].shape, (k, self.arr[k][0].shape)
+                self.ink_sets.append(dict(id=str(e['id']), label=str(e.get('label', e['id'])), note=str(e.get('note', '')), kind=k))
+        self._ck, self._ck_lock = {}, threading.Lock()          # recently unpacked chunks (tile())
         self.nlev = min(len(a) for a in self.arr.values())
         assert self.arr['ct'][0].shape == (self.H, self.W), (self.arr['ct'][0].shape, self.H, self.W)
         top = self.nlev - 1
@@ -89,6 +115,8 @@ class Strip:
         if self.has_ink:                                        # ink background level: p70 over the papyrus of the inked turns (the submission cutoff)
             ink_set = set(self.inked); ink_px = self.sample_level0('ink', [t for t in self.turns if t['turn'] in ink_set])
             self.ink_floor = int(np.percentile(ink_px, 70)) if ink_px.size else 0
+        for e in self.ink_sets:                                 # each map has its own background level (p70 of the pixels it has read)
+            v = self.sample_level0(e['kind'], None); v = v[v > 0]; e['floor'] = self.ink_floor if e['kind'] == 'ink' else int(np.percentile(v, 70)) if v.size else 0
         lp = os.path.join(d, 'layout.json')                    # strip id: every tile URL carries it, so a browser never shows another strip's cached tiles
         self.sid = hashlib.sha1(f'{os.path.abspath(d)}|{os.path.getmtime(lp)}|{self.W}x{self.H}'.encode()).hexdigest()[:12]
 
@@ -121,6 +149,11 @@ class Strip:
         key = dict(width=self.W, height=self.H, mf=MF, turns=[[t['turn'], t['x0'], t['y0'], t['w'], t['h'], t['flipped']] for t in self.turns])
         return hashlib.sha1(json.dumps(key, sort_keys=True).encode()).hexdigest()[:16], key
 
+    def ink_kind(self, q):
+        """which ink map a tile request wants (?set=ID); unknown or absent = the strip's main map"""
+        i = (q.get('set') or [''])[0]
+        return next((e['kind'] for e in self.ink_sets if e['id'] == i), 'ink')
+
     def level_shape(self, L):
         return self.arr['ct'][L].shape
 
@@ -129,7 +162,15 @@ class Strip:
         a = self.arr[kind][L]; h, w = a.shape
         y0, x0 = ty * T, tx * T
         if y0 >= h or x0 >= w or y0 < 0 or x0 < 0: return None
-        return np.asarray(a[y0:min(y0 + T, h), x0:min(x0 + T, w)])
+        ch = getattr(a, 'chunks', None)
+        if not ch or len(ch) != 2 or ch[0] % T or ch[1] % T or ch[0] * ch[1] > 4 << 20: return np.asarray(a[y0:min(y0 + T, h), x0:min(x0 + T, w)])
+        cy, cx = y0 // ch[0], x0 // ch[1]; k = (kind, L, cy, cx)         # one stored chunk holds several tiles: unpack it once
+        with self._ck_lock:
+            e = self._ck.pop(k, None) or [threading.Lock(), None]; self._ck[k] = e
+            while len(self._ck) > 96: self._ck.pop(next(iter(self._ck)))
+        with e[0]:
+            if e[1] is None: e[1] = np.asarray(a[cy * ch[0]:min((cy + 1) * ch[0], h), cx * ch[1]:min((cx + 1) * ch[1], w)])
+        return e[1][y0 - cy * ch[0]:y0 - cy * ch[0] + T, x0 - cx * ch[1]:x0 - cx * ch[1] + T]
 
 
 def pid_alive(pid):
@@ -183,6 +224,7 @@ class Annotations:
                     if f.read(1) != b'\n': f.write(b'\n'); f.flush(); os.fsync(f.fileno())
         self._check_layout()
         self.mask = self._load_or_rebuild_mask()
+        self._ppyr = {}                                        # (ty, tx) -> {f: flags at 1/f}, built on demand, dropped when the tile changes
         self.paint = {}                                        # (ty, tx) -> uint8 T x T level-0 tile, 1 = painted ink, 2 = painted negative (ink brush)
         n = 0
         for i in self.order:
@@ -331,11 +373,12 @@ class Annotations:
             if k == 'rect':
                 assert op.get('mode') in ('add', 'remove'), 'mode'
                 return dict(kind='rect', mode=op['mode'], x0=round(x0, 1), y0=round(y0, 1), x1=round(x1, 1), y1=round(y1, 1))
-            assert op.get('cls') in ('char', 'charp', 'noink'), 'cls'   # char = complete character, charp = partial character
+            assert op.get('cls') in ('char', 'charp', 'noink', 'note'), 'cls'   # char = complete character, charp = partial, note = comment box (no label)
             out = dict(kind='box', cls=op['cls'], x0=int(round(x0)), y0=int(round(y0)), x1=int(round(x1)), y1=int(round(y1)))
             assert out['x1'] > out['x0'] and out['y1'] > out['y0'], 'empty box'
             if op.get('src', 'cut') != 'cut': assert op['src'] == 'labels' and self.s.limp is not None, 'src'; out['src'] = 'labels'
             if op.get('name'): out['name'] = self._name(op['name'])
+            if op.get('text'): out['text'] = self._text(op['text'])
             if op.get('cut') is not None: assert num(op['cut']) and 0 <= op['cut'] <= 255, 'cut'; out['cut'] = int(round(op['cut']))
             elif op.get('cut_off') and out['cls'] != 'noink':     # the toolbar offset: cut = this box's automatic cutoff + offset, fixed now
                 out['cut_off'] = self._off(op['cut_off']); out['cut'] = self._cut_from_off(out, out['cut_off'])
@@ -343,7 +386,8 @@ class Annotations:
         if k == 'box_set':
             tid = op.get('target'); assert isinstance(tid, int) and any(b['id'] == tid for b in self.boxes()), 'no such box'
             out = dict(kind='box_set', target=tid)
-            if 'cls' in op: assert op['cls'] in ('char', 'charp', 'noink'), 'cls'; out['cls'] = op['cls']
+            if 'cls' in op: assert op['cls'] in ('char', 'charp', 'noink', 'note'), 'cls'; out['cls'] = op['cls']
+            if 'text' in op: out['text'] = self._text(op['text']) if op['text'] else None
             if 'src' in op: assert op['src'] == 'cut' or (op['src'] == 'labels' and self.s.limp is not None), 'src'; out['src'] = op['src']
             if 'name' in op: out['name'] = self._name(op['name']) if op['name'] else None
             if any(c in op for c in ('x0', 'y0', 'x1', 'y1')):
@@ -369,6 +413,11 @@ class Annotations:
     @staticmethod
     def _name(v):                                            # what the letter is (e.g. 'α', 'ω?', 'αι'): free text, trimmed, at most 24 characters
         assert isinstance(v, str) and len(v.strip()) <= 24 and not any(c in v for c in '\n\r\t'), 'name: text of at most 24 characters'
+        return v.strip() or None
+
+    @staticmethod
+    def _text(v):                                            # a comment box's text (reviews): free text, at most 4000 characters
+        assert isinstance(v, str) and len(v) <= 4000, 'text: at most 4000 characters'
         return v.strip() or None
 
     @staticmethod
@@ -423,6 +472,7 @@ class Annotations:
                 a = self.paint.get((ty, tx))
                 if a is None: continue
                 a[max(0, y0 - ty * T):max(0, min(T, y1 - ty * T)), max(0, x0 - tx * T):max(0, min(T, x1 - tx * T))] = 0
+                self._ppyr.pop((ty, tx), None)
                 if not a.any(): del self.paint[(ty, tx)]
 
     def _paint_raster(self, op, clip):
@@ -453,8 +503,17 @@ class Annotations:
                     if tile is None:
                         if val == 0: continue
                         tile = self.paint[(ty, tx)] = np.zeros((T, T), np.uint8)
-                    tile[ya - ty * T:yb - ty * T, xa - tx * T:xb - tx * T][h] = val
+                    tile[ya - ty * T:yb - ty * T, xa - tx * T:xb - tx * T][h] = val; self._ppyr.pop((ty, tx), None)
                     if val == 0 and not tile.any(): del self.paint[(ty, tx)]
+
+    def _paint_flags(self, py, px, a, f):
+        """Tile (py, px) at 1/f as flags (1 = some ink, 2 = some negative), each level made from the one below and kept until the tile changes."""
+        c = self._ppyr.setdefault((py, px), {})
+        if f not in c:
+            if f == 1: c[1] = a                                   # stored values are already the flags: 1 ink, 2 negative
+            else:
+                b = self._paint_flags(py, px, a, f // 2); c[f] = b[::2, ::2] | b[1::2, ::2] | b[::2, 1::2] | b[1::2, 1::2]
+        return c[f]
 
     def paint_tile(self, L, tx, ty):
         """Painted labels at level L as bit flags per px (1 = some painted ink in the block, 2 = some painted negative), or None outside the strip."""
@@ -465,8 +524,7 @@ class Annotations:
         with self.lock:
             for (py, px), a in self.paint.items():
                 if px * T >= X1 or (px + 1) * T <= X0 or py * T >= Y1 or (py + 1) * T <= Y0: continue
-                a = (a == 1).astype(np.uint8) | ((a == 2).astype(np.uint8) << 1)       # 12-22: ink and negative kept apart through the levels
-                if f > 1: a = a.reshape(T // f, f, T // f, f).max((1, 3)) if f <= T else np.array([[a.max()]], np.uint8)
+                a = self._paint_flags(py, px, a, min(f, T))
                 n = a.shape[0]; gy, gx = (py * T) // f, (px * T) // f
                 ya, yb = max(gy, y0), min(gy + n, y0 + th); xa, xb = max(gx, x0), min(gx + n, x0 + tw)
                 if yb <= ya or xb <= xa: continue
@@ -675,7 +733,11 @@ class LabelSvc:
         if ct_url == 'none': print('3D labels: off (no scan URL for this strip)'); flat_fmt = None
         if flat_fmt:
             kw = dict(ct_url=ct_url) if ct_url else {}
-            L = Labeler(strip, flat_fmt, afvs=afvs, **kw); n = sum(L.has_mesh(t['turn']) for t in strip.turns)
+            try: one = bool(json.load(open(os.path.join(strip.dir, 'strip.json'))).get('one_sheet'))      # one continuous sheet in 50 cm pieces (onesheet.py)
+            except (OSError, ValueError): one = False
+            if one: from onesheet import OneSheetLabeler as Lab
+            else: Lab = Labeler
+            L = Lab(strip, flat_fmt, afvs=afvs, **kw); n = sum(L.has_mesh(t['turn']) for t in strip.turns)
             if n: self.labeler = L
             print(f'3D labels: {n}/{len(strip.turns)} turns have a flattened mesh at {flat_fmt}')
 
@@ -707,7 +769,7 @@ class LabelSvc:
         out = np.zeros((th, tw), np.uint8)
         with self.a.lock: boxes = self.a.boxes()
         for b in boxes:
-            if b['x1'] <= X0 or b['x0'] >= X1 or b['y1'] <= Y0 or b['y0'] >= Y1: continue
+            if b['cls'] == 'note' or b['x1'] <= X0 or b['x0'] >= X1 or b['y1'] <= Y0 or b['y0'] >= Y1: continue
             lab = self.label(b); oy, ox = b['y0'] % f, b['x0'] % f; hh, ww = lab.shape
             if f > 1:                                       # block max on the global level-L grid (ink 2 wins over background 1)
                 P = np.zeros(((oy + hh + f - 1) // f * f, (ox + ww + f - 1) // f * f), np.uint8); P[oy:oy + hh, ox:ox + ww] = lab
@@ -862,6 +924,7 @@ class LabelSvc:
         def work():
             ok = []
             for b in boxes:
+                if b['cls'] == 'note': self.export['done'] += 1; continue          # comment boxes carry no label
                 try: self.run3d(b); ok.append(b['id'])
                 except Exception as e: self.export['errors'].append(f'box {b["id"]}: {e}')
                 self.export['done'] += 1
@@ -880,8 +943,14 @@ class LabelSvc:
         os.makedirs(self.out, exist_ok=True); threading.Thread(target=work, daemon=True).start(); return dict(self.export)
 
 
+PAL_PAINT = np.zeros((256, 4), np.uint8); PAL_PAINT[1] = PAL_PAINT[3] = (0, 230, 255, 255); PAL_PAINT[2] = (255, 150, 50, 235)     # flags: 1 ink, 2 negative
+PAL_MASK = np.zeros((256, 4), np.uint8); PAL_MASK[1:] = (255, 48, 48, 255)
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = 'strip-annotator/1'
+    protocol_version = 'HTTP/1.1'                          # connections stay open between tiles
+    disable_nagle_algorithm = True
 
     def log_message(self, fmt, *args):
         if getattr(self, '_code', 200) >= 400: sys.stderr.write('%s %s\n' % (self.address_string(), fmt % args))
@@ -891,6 +960,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code); self.send_header('Content-Type', ctype); self.send_header('Content-Length', str(len(body)))
         self.send_header('Cache-Control', 'max-age=86400, immutable' if cache else 'no-store')
         self.end_headers(); self.wfile.write(body)
+
+    def _empty(self):                                      # nothing on this tile: the page skips it
+        self._code = 204; self.send_response(204); self.send_header('Cache-Control', 'max-age=86400, immutable'); self.end_headers()
 
     def _json(self, obj, code=200): self._send(code, json.dumps(obj).encode(), 'application/json')
 
@@ -926,7 +998,7 @@ class Handler(BaseHTTPRequestHandler):
                 if p in ('/api/fs', '/api/library', '/api/import_status', '/api/scan'): return self._library(p, q)
                 return self._json(dict(error='no dataset open (home screen)'), 404)
             if p == '/api/info':
-                return self._json(dict(width=S.W, height=S.H, levels=S.nlev, tile=T, mf=MF, ct_lo=S.ct_lo, ct_hi=S.ct_hi, ink_floor=S.ink_floor, sid=S.sid, turns=S.turns, has_ink=S.has_ink, inked=S.inked,
+                return self._json(dict(width=S.W, height=S.H, levels=S.nlev, tile=T, mf=MF, ct_lo=S.ct_lo, ct_hi=S.ct_hi, ink_floor=S.ink_floor, sid=S.sid, turns=S.turns, has_ink=S.has_ink, inked=S.inked, ink_sets=S.ink_sets,
                                       
                                        px_um=S.layout.get('px_um', 9.362), strip=os.path.abspath(S.dir), annot=os.path.abspath(A.dir), has_labels=S.limp is not None, has_ref=bool(S.lpyr),
                                        home_url=os.environ.get('ANNOT_HOME_URL')))
@@ -941,6 +1013,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json_cors(dict(boxes=len(bx), by_cls=cnt, turns=len(S.turns), width=S.W, has_ink=S.has_ink, strip=os.path.basename(os.path.abspath(S.dir))))
             if p == '/api/boxes':
                 with A.lock: return self._json(A.boxes())
+            if p in ('/api/comments', '/api/comments.json'):       # comment boxes (reviews): text, strip box, turn and turn-local box
+                with A.lock: bx = [b for b in A.boxes() if b['cls'] == 'note']
+                out = []
+                for b in sorted(bx, key=lambda b: (b['x0'], b['y0'])):
+                    t = next((u for u in S.turns if u['turn'] == b.get('turn')), None)
+                    out.append(dict(id=b['id'], text=b.get('text') or '', turn=b.get('turn'), ring=t.get('ring') if t else None, strip_box=[b['x0'], b['y0'], b['x1'], b['y1']],
+                                    turn_box=[b['x0'] - t['x0'], b['y0'] - t['y0'], b['x1'] - t['x0'], b['y1'] - t['y0']] if t else None))
+                if p.endswith('.json'):
+                    body = json.dumps(dict(strip=os.path.abspath(S.dir), comments=out), indent=1).encode(); self._code = 200; self.send_response(200)
+                    self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(body)))
+                    self.send_header('Content-Disposition', 'attachment; filename="comments.json"'); self.end_headers(); self.wfile.write(body); return
+                return self._json(out)
             if p == '/api/letters': return self._json(self.server.letters.index())
             if p == '/api/letter_crop':                          # ?ds=<dataset key>&box=x0,y0,x1,y1&h=160&mode=mix|ct
                 bx = [int(float(v)) for v in q.get('box', [''])[0].split(',')]
@@ -978,27 +1062,28 @@ class Handler(BaseHTTPRequestHandler):
                 if kind == 'paint':                               # ink brush: solid cyan where painted ink, orange where painted negative
                     a = A.paint_tile(L, tx, ty)
                     if a is None: return self._send(404, b'', 'text/plain')
-                    rgba = np.zeros(a.shape + (4,), np.uint8); rgba[(a & 2) > 0] = (255, 150, 50, 235); rgba[(a & 1) > 0] = (0, 230, 255, 255)
-                    return self._send(200, png(rgba, 'RGBA'), 'image/png', cache=True)    # URL carries a version -> safe to cache
+                    if not a.any(): return self._empty()
+                    return self._send(200, png_pal(a, PAL_PAINT), 'image/png', cache=True)    # URL carries a version -> safe to cache
                 if kind == 'lab':
                     a = self.server.labels.tile(L, tx, ty)
                     if a is None: return self._send(404, b'', 'text/plain')
+                    if not a.any(): return self._empty()
                     return self._send(200, png(a, 'RGBA'), 'image/png', cache=True)    # URL carries the boxes' version
                 if kind == 'mask':
                     a = A.mask_tile(L, tx, ty)
                     if a is None: return self._send(404, b'', 'text/plain')
-                    rgba = np.zeros(a.shape + (4,), np.uint8); rgba[..., 0] = 255; rgba[..., 1] = 48; rgba[..., 2] = 48; rgba[..., 3] = a * 255
-                    return self._send(200, png(rgba, 'RGBA'), 'image/png', cache=True)    # URL carries a version -> safe to cache
-                a = S.tile(kind, L, tx, ty)
+                    if not a.any(): return self._empty()
+                    return self._send(200, png_pal(a, PAL_MASK), 'image/png', cache=True)    # URL carries a version -> safe to cache
+                a = S.tile(S.ink_kind(q) if kind == 'ink' else kind, L, tx, ty)
                 if a is None: return self._send(404, b'', 'text/plain')
                 if kind == 'ct':
                     lo = self._int(q, 'lo', S.ct_lo, 0, 254); hi = self._int(q, 'hi', S.ct_hi, lo + 1, 255)
-                    v = np.clip((a.astype(np.float32) - lo) * (255.0 / (hi - lo)), 0, 255).astype(np.uint8); v[a == 0] = 0
-                    return self._send(200, png(v, 'L'), 'image/png', cache=True)
+                    v = np.clip((np.arange(256, dtype=np.float32) - lo) * (255.0 / (hi - lo)), 0, 255).astype(np.uint8); v[0] = 0      # one table for all 256 values
+                    return self._send(200, png_grey(v[a]), 'image/png', cache=True)
                 g = self._int(q, 'g', 100, 20, 500) / 100.0; fl = self._int(q, 'fl', S.ink_floor, 0, 254)
-                rgba = np.zeros(a.shape + (4,), np.uint8); rgba[..., 0] = 255; rgba[..., 1] = 210; rgba[..., 2] = 0
-                rgba[..., 3] = (255.0 * np.clip((a.astype(np.float32) - fl) / (255.0 - fl), 0, 1) ** g).astype(np.uint8)
-                return self._send(200, png(rgba, 'RGBA'), 'image/png', cache=True)
+                pal = np.zeros((256, 4), np.uint8); pal[:, 0] = 255; pal[:, 1] = 210
+                pal[:, 3] = (255.0 * np.clip((np.arange(256, dtype=np.float32) - fl) / (255.0 - fl), 0, 1) ** g).astype(np.uint8)
+                return self._send(200, png_pal(a, pal), 'image/png', cache=True)
             m = re.fullmatch(r'/overview/(ct|ink|mask)\.png', p)
             if m:
                 kind = m.group(1); ow = self._int(q, 'w', 1600, 16, 8192); oh = self._int(q, 'h', 48, 4, 512)
@@ -1006,7 +1091,7 @@ class Handler(BaseHTTPRequestHandler):
                     a = A.mask_overview(oh, ow); rgba = np.zeros(a.shape + (4,), np.uint8); rgba[..., 0] = 255; rgba[..., 1] = 48; rgba[..., 2] = 48; rgba[..., 3] = a * 255
                     return self._send(200, png(rgba, 'RGBA'), 'image/png')
                 if kind not in S.small: return self._send(404, b'', 'text/plain')
-                a = S.small[kind]
+                a = S.small[S.ink_kind(q) if kind == 'ink' else kind]
                 im = Image.fromarray(a).resize((ow, oh), Image.BOX)
                 if kind == 'ct':
                     lo = self._int(q, 'lo', S.ct_lo, 0, 254); hi = self._int(q, 'hi', S.ct_hi, lo + 1, 255)
@@ -1202,7 +1287,7 @@ class Handler(BaseHTTPRequestHandler):
                         while left > 0: c = self.rfile.read(min(left, 1 << 22)); f.write(c); left -= len(c) if c else left
                     return self._json(self.server.labels.import_labels(tmp))
                 finally: os.remove(tmp)
-            if n > MAX_BODY: return self._json(dict(error='body too large'), 413)
+            if n > MAX_BODY: self.close_connection = True; return self._json(dict(error='body too large'), 413)
             body = json.loads(self.rfile.read(n) or b'{}')
             if A is None and p not in ('/api/import', '/api/serve', '/api/reveal', '/api/open_folder'): return self._json(dict(error='no dataset open (home screen)'), 404)
             sid = self.headers.get('X-Strip-Sid')
